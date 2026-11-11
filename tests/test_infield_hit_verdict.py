@@ -12,13 +12,13 @@ and that the resulting distribution looks like baseball.
 """
 
 import collections
+import functools
 import random
 
-import conftest
 import pytest
 
-from strikefactor.engine import contact_audio
 from strikefactor.gameplay import hit_animation as ha
+from tools import sim
 
 
 class _StubBatter:
@@ -56,116 +56,43 @@ def _play(seed, quality, hand="R", modifier=1.0, spray_deg=0.0):
     return anim
 
 
-# Contact quality is NOT uniform, and assuming it is has now caused the
-# same class of miscalibration three times in this codebase (see
-# contact_audio.EV_CALIBRATION and ball_flight.carry_distance_ft). Quality
-# is only computed for swings that squared the ball up enough to put it in
-# play, so its real distribution is crowded against 1.0 — nothing like the
-# `(i % 50) / 50.0` sweep these tests used to run. That sweep reported a
-# 7.6% infield-hit rate where the real distribution gave 3.8%, which is how
-# the model came to be calibrated against a batter who does not exist.
-#
-# Re-derived most recently for the square bat and the bat-ball collision
-# (`tools/calibrate_contact.py --anchors`): fair contact is squarer than it
-# was, so every quantile rose. It was 0.649 / 0.720 / 0.807 / 0.883 / 0.941.
-# These must stay in step with EV_CALIBRATION, which is anchored to the same
-# quantiles — move one without the other and this file silently starts
-# describing a different batter from the one the exit-velocity model does.
-#
-# Approximated here by its quantiles rather than read from the DB: a test
-# that needs strikefactor.db is a test that breaks on a fresh checkout.
-_QUALITY_QUANTILES = (
-    (0.10, 0.757), (0.25, 0.798), (0.50, 0.850), (0.75, 0.928), (0.90, 0.967),
-)
-
-# **And spray is not uniform either.** This is the same trap one axis over, and
-# it bites harder: a `HitAnimation` built without a `spray_deg` sends the ball
-# to *exactly* dead centre, so a sweep that forgets it hits every grounder over
-# second base — the one place middle infielders cannot reach — and reports an
-# infield-hit rate of 17% against a real 6-8%. Before `spray` the landing angle
-# was drawn from `random.uniform(50°, 130°)` inside the animation, so tests got
-# a spread for free; now the swing supplies it and the harness has to.
-#
-# Measured over the fair balls a plausible player produces at AMATEUR.
-# Pull-positive, so a right-handed batter's positive is toward third.
-_SPRAY_MEAN_DEG, _SPRAY_SD_DEG = 1.81, 21.5
+# Quality and spray are drawn from the batter the game actually produces
+# (`tools.sim`), never swept uniformly. A `HitAnimation` built without a
+# `spray_deg` sends every ball to dead centre, the one place the middle
+# infielders cannot reach, and a uniform quality sweep describes a batter who
+# does not exist.
+_N = 200
 
 
-# Both samplers now live in conftest, because test_defense.py draws from the
-# same distributions and two copies of these numbers is exactly how the four
-# miscalibrations CLAUDE.md records happened. The module-level constants above
-# are kept as the documented anchors and pinned to the shared ones below.
-_realistic_spray = conftest.realistic_spray
-_realistic_quality = conftest.realistic_quality
+@functools.lru_cache(maxsize=None)
+def _sample(hand="R", modifier=1.0):
+    """The grounders, out of 200, that an infielder came up with.
 
-
-def test_the_sampler_constants_have_not_drifted_from_the_shared_ones():
-    """`_QUALITY_QUANTILES` here and `EV_CALIBRATION` in contact_audio are
-    anchored to the same measured distribution. If this file's copy and
-    conftest's ever disagree, one of them is describing a different batter."""
-    assert _QUALITY_QUANTILES == conftest.QUALITY_QUANTILES
-    assert (_SPRAY_MEAN_DEG, _SPRAY_SD_DEG) == (conftest.SPRAY_MEAN_DEG,
-                                                conftest.SPRAY_SD_DEG)
-
-
-# One sample, many assertions. `_sample` is deterministic — `_play` seeds the
-# global RNG per play and the draw stream comes from a locally seeded
-# `random.Random` — so the same arguments always produce the same grounders.
-# Four tests below ask for `_sample(800)` verbatim and two for `_sample(200)`,
-# each deliberately asserting a *different* property of the same sample. Run
-# once and handed out, that is one simulation instead of six, and the tests
-# stay separately legible: a band that fails names the property it guards
-# rather than one merged test failing for six possible reasons.
-#
-# Cached objects are read-only here. Nothing in this file mutates a returned
-# animation, and nothing should start — see `_scratch` in test_defense.py for
-# what it costs when a test needs to poke one.
-#
-# The seed must not be a function of `n`. Seeding on the sample size made
-# `_sample(200)`, `_sample(600)` and `_sample(800)` three *unrelated*
-# populations for the same batter, so 1000 plays were simulated to obtain a
-# sample the 800 already contained. It is pinned at the largest size asked for
-# here instead, which keeps the four `_sample(800)` tests — the MLB-anchored
-# infield-hit band among them — on exactly the sample they were calibrated
-# against, and makes the smaller sizes prefixes of it.
-#
-# The cache holds the *raw* plays rather than the fielded ones, because
-# `_sample(200)` means "the fielded subset of the first 200 plays". A prefix of
-# the filtered list would mean "the first 200 fielded plays", which is a
-# different and larger sample.
-_SEED_N = 800
-_RAW_CACHE = {}
-
-
-def _sample(n=600, hand="R", modifier=1.0):
-    """Grounders that an infielder actually came up with."""
-    key = (hand, modifier)
-    raw, rng = _RAW_CACHE.get(key) or ([], random.Random(
-        _SEED_N * 7919 + len(hand) + int(modifier * 100)))
-    for i in range(len(raw), n):
-        raw.append(_play(i, _realistic_quality(rng), hand, modifier,
-                         spray_deg=_realistic_spray(rng)))
-    _RAW_CACHE[key] = (raw, rng)
-    return [a for a in raw[:n] if a.play_timing is not None]
+    Cached and shared between tests: read the animations, never write to them.
+    """
+    rng = random.Random(6_335_201 + int(modifier * 100))
+    # `_play` reseeds the global RNG; put it back so a test draws the same
+    # stream whether the sample was simulated here or already cached.
+    caller_state = random.getstate()
+    try:
+        raw = [_play(i, sim.realistic_quality(rng), hand, modifier,
+                     spray_deg=sim.realistic_spray(rng))
+               for i in range(_N)]
+    finally:
+        random.setstate(caller_state)
+    return tuple(a for a in raw if a.play_timing is not None)
 
 
 # The batter reaching first, however they got there. An error is reaching:
-# these tests are about whether the *runner beat the play*, not about how the
-# scorer wrote it up. Counting only SINGLE would make
-# `test_a_scorched_grounder_is_rarely_an_infield_hit` quietly *easier* every
-# time the misplay rate went up, which is exactly the regression it exists to
-# catch.
+# these tests are about whether the runner beat the play, not about how the
+# scorer wrote it up.
 _REACHED = ("SINGLE", "REACHED ON ERROR")
-
-
-def _reached(anim):
-    return anim.classified_outcome in _REACHED
 
 
 # ---- The animation consults the model -------------------------------------
 
 def test_a_fielded_grounder_records_both_clocks():
-    fielded = _sample(200)
+    fielded = _sample()
     assert fielded, "no grounder was fielded by an infielder"
     t = fielded[0].play_timing
     assert t.defense_s == pytest.approx(
@@ -176,7 +103,7 @@ def test_a_fielded_grounder_records_both_clocks():
 
 def test_reaching_the_ball_is_no_longer_automatically_an_out():
     """The headline change. Some balls the infield fields are still hits."""
-    outcomes = collections.Counter(a.classified_outcome for a in _sample(600))
+    outcomes = collections.Counter(a.classified_outcome for a in _sample())
     assert outcomes["GROUNDOUT"] > 0
     assert sum(outcomes[o] for o in _REACHED) > 0, \
         "every fielded grounder was still an out"
@@ -186,44 +113,50 @@ def test_the_verdict_is_computed_in_real_feet_not_pixels():
     """The model reasons in feet; the animation draws in an anisotropically
     projected pixel space. Feeding it pixels would bake the projection into
     the physics."""
-    fielded = _sample(200)
+    fielded = _sample()
     # A throw to first is ~35-160 ft; in pixels the same span reads 60-300.
-    for anim in fielded[:40]:
+    for anim in fielded:
         assert anim.play_timing.throw_flight_s < 2.0
 
 
-# ---- The distribution looks like baseball ---------------------------------
-
-def test_soft_contact_is_beaten_out_and_scorched_contact_is_not():
-    """The sign flip, and the single clearest proof the clock rather than
-    the geometry is deciding. The old model had this exactly backwards."""
-    soft, hard = collections.Counter(), collections.Counter()
-    for anim in _sample(800):
-        ev = contact_audio.exit_velocity_mph(anim.quality)
-        bucket = soft if ev < 70 else (hard if ev >= 95 else None)
-        if bucket is not None:
-            bucket["hit" if _reached(anim) else "out"] += 1
-    soft_rate = soft["hit"] / max(1, sum(soft.values()))
-    hard_rate = hard["hit"] / max(1, sum(hard.values()))
-    assert soft_rate > hard_rate, (
-        f"soft contact beaten out {soft_rate:.1%}, scorched {hard_rate:.1%}")
-
-
 # ---- The inputs that should matter, do ------------------------------------
+#
+# Asserted on the clocks each play recorded rather than on how many runners
+# happened to be safe. Seven or so infield hits turn up in a sample this size,
+# so a comparison of counts is a comparison of noise; the clocks are what the
+# inputs actually move.
 
-def test_left_handed_batters_beat_out_more_infield_hits():
-    """Their half-step down the line is worth ~0.10 s, which only shows up
-    on plays that were close to begin with."""
-    def rate(hand):
-        f = _sample(700, hand=hand)
-        return sum(1 for a in f if _reached(a)) / len(f)
-    assert rate("L") > rate("R")
+def _mean(values):
+    values = list(values)
+    return sum(values) / len(values)
+
+
+def test_soft_contact_takes_longer_to_reach_the_glove_than_scorched_contact():
+    """The clock rather than the geometry is deciding. The old model converted
+    the softest contact most reliably, because a slow ball gave the fielder
+    longer to get to it; now that same time is the runner's head start."""
+    fielded = _sample()
+    soft = [a.play_timing.ball_to_glove_s for a in fielded
+            if a.exit_velocity_mph < 75]
+    hard = [a.play_timing.ball_to_glove_s for a in fielded
+            if a.exit_velocity_mph >= 95]
+    assert len(soft) >= 10 and len(hard) >= 10
+    assert _mean(soft) > _mean(hard) + 0.3
+
+
+def test_left_handed_batters_get_down_the_line_sooner():
+    """Their half-step toward first is worth about a tenth of a second."""
+    right = _mean(a.play_timing.runner_s for a in _sample(hand="R"))
+    left = _mean(a.play_timing.runner_s for a in _sample(hand="L"))
+    assert 0.05 < right - left < 0.15
 
 
 def test_difficulty_moves_the_runners_clock():
-    """Harder difficulty = more outs, expressed as a slower batter rather
-    than a thumb on the verdict."""
-    def rate(modifier):
-        f = _sample(700, modifier=modifier)
-        return sum(1 for a in f if _reached(a)) / len(f)
-    assert rate(0.7) > rate(1.6)      # ROOKIE beats out more than HALL_OF_FAME
+    """Harder difficulty means more outs, expressed as a slower batter rather
+    than as a thumb on the verdict."""
+    rookie = _sample(modifier=0.7)
+    hall_of_fame = _sample(modifier=1.6)
+    assert (_mean(a.play_timing.runner_s for a in rookie) + 0.2
+            < _mean(a.play_timing.runner_s for a in hall_of_fame))
+    assert (_mean(a.play_timing.p_out for a in rookie)
+            < _mean(a.play_timing.p_out for a in hall_of_fame))

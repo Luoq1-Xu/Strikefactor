@@ -16,7 +16,6 @@ pitch count, and the AI's state.
 """
 
 import copy
-import random
 from types import SimpleNamespace
 
 import pytest
@@ -330,20 +329,17 @@ def test_finalizing_a_ball_that_got_through_carries_its_base_race():
         settings_manager = SimpleNamespace(
             get_difficulty_multipliers=lambda: {"out_probability_modifier": 1.0})
 
-    for seed in range(40):
-        random.seed(seed)
-        anim = HitAnimation(_Game(), "IN_PLAY", lambda: None, quality=0.9,
-                            batted_ball_type="LINER", spray_deg=-25.0 + seed,
-                            ev_mph=98.0, launch_deg=16.0)
-        t = 0
-        while not anim.finished and t < 25000:
-            t += 16
-            anim.update(t)
-        if (anim.play_timing is None
-                and anim.classified_outcome in outcomes.HIT_OUTCOMES):
-            break
-    else:
-        pytest.fail("no ball got through the infield in the sample")
+    # A hard liner down the line: past the infield and down for a hit every
+    # time, so the play this needs does not depend on a seed producing one.
+    anim = HitAnimation(_Game(), "IN_PLAY", lambda: None, quality=0.9,
+                        batted_ball_type="LINER", spray_deg=38.0,
+                        ev_mph=106.0, launch_deg=14.0)
+    t = 0
+    while not anim.finished and t < 25000:
+        t += 16
+        anim.update(t)
+    assert anim.play_timing is None
+    assert anim.classified_outcome in outcomes.HIT_OUTCOMES
 
     game = SimpleNamespace(
         currentouts=0, hits=0, last_pitch_information=[], ball=(640, 400),

@@ -8,8 +8,10 @@ choice on first init.
 
 import atexit
 import os
+import random
 import shutil
 import tempfile
+import zlib
 
 import pytest
 
@@ -37,6 +39,19 @@ def _pygame_session():
     sim.init_headless()
     yield
     pygame.quit()
+
+
+@pytest.fixture(autouse=True)
+def _seeded_rng(request):
+    """Start every test from its own fixed random stream.
+
+    The game draws from the global `random`, so a test that does not seed it
+    sees different numbers on every run, and different numbers again depending
+    on which tests ran before it in the same worker. Seeding from the test's
+    id makes each one reproducible and independent of order. `crc32` rather
+    than `hash()`, which is salted per process.
+    """
+    random.seed(zlib.crc32(request.node.nodeid.encode()))
 
 
 # ---- The batter the model actually faces ----------------------------------

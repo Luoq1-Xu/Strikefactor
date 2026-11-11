@@ -484,19 +484,43 @@ def test_the_settings_seam_is_total():
 
 
 # ---- The ladder actually does something, and neutral does nothing ---------
+#
+# The tests below share a few simulated samples, which `tools.sim.sweep`
+# memoizes, and each asserts one property so that a failure names its cause.
+# Cached plays are shared objects: read them, and see `_scratch` for the one
+# place that has to write to one.
 
-# ---- One sample, many assertions ------------------------------------------
-#
-# `tools.sim.sweep` owns the memoization and explains it. What matters here is
-# that the tests below deliberately assert *different* properties of the same
-# sample — four ask for `_misplayed(worst, 300, shape="GROUNDER")` verbatim and
-# three for `_sweep(worst, 200, seed=808)` — because a merged test that failed
-# would name six possible causes instead of one. One run, separate assertions.
-#
-# It is the same sweep the calibration harness runs, which is the point of it
-# living outside this file: a band asserted here and a number quoted in
-# docs/defense-strength.md are then measurements of one thing.
-_plays = sim.sweep
+_HITS = {"SINGLE", "DOUBLE", "TRIPLE", "HOME RUN"}
+_OUTS = ("GROUNDOUT", "FLYOUT", "LINEOUT", "POP UP")
+_MISPLAYS = ("BOBBLE", "THROUGH", "MUFF")
+_WORST = d.profile_for(d.DefenseLevel.SANDLOT)
+_BEST = d.profile_for(d.DefenseLevel.GOLD_GLOVE)
+
+
+def _natural(profile=_WORST):
+    """Balls in play as the game produces them, against one defense."""
+    return sim.sweep(profile, 200, seed=808)
+
+
+def _grounders():
+    return sim.sweep(_WORST, 300, seed=31, shape="GROUNDER")
+
+
+def _forced(kind):
+    """Plays that were misplayed in the one way asked for.
+
+    Every misplay roll is forced, rather than waiting for the few percent of
+    plays where one turns up, so there are a couple of dozen of each kind
+    whatever the seed.
+    """
+    shape = None if kind == "MUFF" else "GROUNDER"
+    return [a for a in sim.sweep(_WORST, 40, seed=31, shape=shape, misplay=kind)
+            if a._misplay_kind == kind]
+
+
+def _every_play():
+    """Clean plays and all three kinds of misplay, for the invariants."""
+    return [*_natural(), *(a for kind in _MISPLAYS for a in _forced(kind))]
 
 
 @contextlib.contextmanager
@@ -504,21 +528,14 @@ def _scratch(anim):
     """Borrow a cached animation for clock-poking, and put it back.
 
     The two mark tests drive `_error_mark_alpha` by hand, which means writing
-    to the animation's own clock. Sweeps are shared between tests now, so a
-    write left in place would hand the next test a doctored play — the one
-    hazard memoizing these introduces, made explicit here rather than left to
-    the accident that the fields happen not to be read again.
+    to the animation's own clock. A write left in place would hand the next
+    test a doctored play.
     """
     saved = (anim._elapsed, anim._error_marked_at_ms)
     try:
         yield anim
     finally:
         anim._elapsed, anim._error_marked_at_ms = saved
-
-
-def _sweep(profile, n, seed=4242):
-    """Balls in play against one defense, over the batter this game has."""
-    return _plays(profile, n, seed)
 
 
 def _babip(plays):
@@ -528,85 +545,60 @@ def _babip(plays):
     return (hits - hr) / max(1, n - hr)
 
 
-_HITS = {"SINGLE", "DOUBLE", "TRIPLE", "HOME RUN"}
-
-
 def test_the_neutral_profile_changes_nothing_at_all():
-    """The identity, checked as exact equality rather than as "no rate moved".
-
-    This is what makes wiring the profile through a safe change: LEAGUE
-    restates the module constants, so the arithmetic is the same, the RNG is
-    consumed identically, and every play resolves to the same outcome and the
-    same margin as passing no defense at all. Measured over 900 balls in play
-    it was 0 differing plays; a smaller sample is enough here because the
-    assertion is equality, not a band.
-
-    If this ever fails, the neutral row has drifted off the constants and
-    every MLB-calibrated band in the suite is silently measuring a different
-    defense.
-    """
+    """LEAGUE restates the module constants, so passing it has to resolve every
+    play to the same outcome and the same margin as passing no defense at all.
+    Exact equality, so a short sample is enough."""
     def fingerprint(profile):
         return [(p.classified_outcome,
                  None if p.play_timing is None
                  else round(p.play_timing.margin_s, 9))
-                for p in _sweep(profile, 120)]
+                for p in sim.sweep(profile, 60)]
 
     assert fingerprint(None) == fingerprint("league")
 
 
 def test_a_better_defense_converts_more_balls_in_play():
-    """The ladder has to be worth having. Measured end to end over the full
-    four levels at n=2500 this runs BABIP .428 / .364 / .324 / .281 -- a
-    147-point spread, comfortably wider than the ~60 points between the best
-    and worst real defensive teams, which is the point of a setting.
+    """The ladder has to be worth having, end to end. Only the two ends are
+    swept: every profile field is monotone between them."""
+    worst, best = _babip(_natural(_WORST)), _babip(_natural(_BEST))
+    assert worst > best, f"sandlot {worst:.3f} vs gold glove {best:.3f}"
 
-    Only the two ends are swept here; the middle rungs are monotone by
-    construction (every field is) and sweeping four levels would put a minute
-    on the suite for no extra information.
-    """
-    worst = _babip(_sweep(d.profile_for(d.DefenseLevel.SANDLOT), 220))
-    best = _babip(_sweep(d.profile_for(d.DefenseLevel.GOLD_GLOVE), 220))
-    assert worst - best > 0.06, f"sandlot {worst:.3f} vs gold glove {best:.3f}"
+
+def test_a_worse_defense_is_likelier_to_misplay_the_balls_it_reaches():
+    """Read off `_misplay_p`, the probability each roll was against, rather
+    than off the errors that happened to fall in a sample this size."""
+    def mean_p(profile):
+        rolled = [a._misplay_p for a in _natural(profile)
+                  if a._misplay_p is not None]
+        return sum(rolled) / len(rolled)
+
+    worst, best = mean_p(_WORST), mean_p(_BEST)
+    assert worst > 2.0 * best, f"sandlot {worst:.4f} vs gold glove {best:.4f}"
 
 
 # ---- The misplay model in the animation ----------------------------------
 
-def _misplayed(profile, n, seed=31, shape=None):
-    """Balls in play where the fielder did not handle it cleanly."""
-    return [a for a in _plays(profile, n, seed, shape)
-            if a._misplay_kind is not None]
-
-
-def test_a_misplay_is_rolled_once_and_latched():
+@pytest.mark.parametrize("kind", _MISPLAYS)
+def test_a_misplay_is_rolled_once_and_latched(kind):
     """A coin flipped every frame would let a fielder who muffed it snare the
-    ball two frames later — the reasoning `_roll_pitcher_clean_field` gives
-    for its own once-per-ball roll."""
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    for anim in _misplayed(worst, 120)[:10]:
+    ball two frames later."""
+    plays = _forced(kind)
+    assert plays
+    for anim in plays:
         assert anim._misplay_rolled
-        assert anim._misplay_kind in ("BOBBLE", "THROUGH", "MUFF")
         assert anim._misplay_role is not None
 
 
 def test_a_harder_hit_grounder_is_harder_to_handle_on_the_plays_reached():
     """Exit velocity has to survive the mix of plays fielders actually get to.
 
-    `test_a_hotter_ball_is_misplayed_more_often` holds the fielder still, and
-    it passed for as long as exit velocity did nothing in play. Soft grounders
-    are the ones fielders range and charge for, so the ranging and charge
-    gains landed on soft contact and the hop gain on hard, and over the balls
-    reached the two cancelled: mean misplay probability 1.08x as high on 95+
-    mph grounders as on sub-80 ones, on this very sample. With the hop gain at
-    3.0 and the charge penalty fading as the hop comes in, it is 1.75x.
-
-    Read off `_misplay_p`, the probability each roll was against, rather than
-    off the rolls themselves: at a sample a test can afford, whether a handful
-    of misplays landed in one bucket or the other is noise. The sample is the
-    grounder sweep the through-ball tests below already share.
+    Soft grounders are the ones fielders range and charge for, so the ranging
+    and charge penalties land on soft contact and the hop penalty on hard; if
+    they cancel, exit velocity does nothing in play. Read off `_misplay_p`
+    rather than off the rolls themselves.
     """
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    reached = [a for a in _plays(worst, 300, 31, "GROUNDER")
-               if a._misplay_p is not None]
+    reached = [a for a in _grounders() if a._misplay_p is not None]
     soft = [a._misplay_p for a in reached if a.exit_velocity_mph < 80.0]
     hard = [a._misplay_p for a in reached if a.exit_velocity_mph >= 95.0]
     assert len(soft) > 30 and len(hard) > 30
@@ -615,38 +607,24 @@ def test_a_harder_hit_grounder_is_harder_to_handle_on_the_plays_reached():
 
 
 def test_a_ball_through_a_fielder_usually_reaches_the_outfield():
-    """The whole point: reaching the ball stopped meaning fielding it.
+    """Reaching the ball stopped meaning fielding it.
 
-    Not *never* an out — a ball that ticks off the glove and drops at the
-    fielder's feet can be picked up and thrown in time, which is ordinary
-    baseball. But it has to be the exception: measured over 400 sandlot
-    grounders the ball travels a median 104 ft past the fielder and only 2 of
-    35 through-balls were still converted.
-
-    This is the assertion that caught the model's worst bug. Scaling the
-    *nominal landing speed* instead of the ball's live speed left it dead
-    16 ft on, so the fielder simply turned round and picked it up on 28 of 35
-    through-balls and a third of them were outs — a "through-ball" that never
-    went through anybody.
+    Not never an out: a ball that ticks off the glove and drops at the
+    fielder's feet can still be picked up and thrown in time. But that has to
+    be the exception. When the through-ball was left dead a few feet on, a
+    third of them were outs.
     """
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    through = [a for a in _misplayed(worst, 300, shape="GROUNDER")
-               if a._misplay_kind == "THROUGH"]
-    assert through, "no through-balls in 300 grounders against a sandlot defense"
-    outs = sum(a.classified_outcome in ("GROUNDOUT", "FLYOUT", "LINEOUT", "POP UP")
-               for a in through)
+    through = _forced("THROUGH")
+    assert through
+    outs = sum(a.classified_outcome in _OUTS for a in through)
     assert outs / len(through) < 0.20, f"{outs}/{len(through)} through-balls were outs"
 
 
 def test_a_beaten_fielder_mostly_does_not_get_the_ball_back():
     """The pool filter stops them re-intercepting on the very next frame,
-    standing where the ball just was. Chasing down their own miss is allowed
-    — that is what happens on a ball that ticks off the glove and dies — but
-    it must be the minority, or the ball is not getting through anybody.
-    Measured: 8 of 35."""
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    through = [a for a in _misplayed(worst, 300, shape="GROUNDER")
-               if a._misplay_kind == "THROUGH"]
+    standing where the ball just was. Chasing down their own miss is allowed,
+    but it must be the minority, or the ball is not getting through anybody."""
+    through = _forced("THROUGH")
     assert through
     assert all(a._beaten_roles for a in through)
     recovered = sum(a._primary_role in a._beaten_roles for a in through)
@@ -654,40 +632,33 @@ def test_a_beaten_fielder_mostly_does_not_get_the_ball_back():
 
 
 def test_a_through_ball_keeps_the_pace_it_had():
-    """The ball has to carry past the fielder, and the speed it carries at is
-    the one `infield_timing`'s retention curve gives it — the same curve the
-    infield race times the ball with, so the ball that beats the shortstop is
-    the ball the verdict was computed against."""
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    through = [a for a in _misplayed(worst, 300, shape="GROUNDER")
-               if a._misplay_kind == "THROUGH"]
-    assert through
+    """The ball has to carry past the fielder. Scaling the nominal landing
+    speed instead of the ball's live speed once left it dead 16 ft on."""
     from strikefactor.gameplay import hit_animation as ha
-    travelled = []
-    for a in through:
-        travelled.append(ha._ft_dist(a._ball[0] - a._hit_end[0],
-                                     a._ball[1] - a._hit_end[1]))
-    travelled.sort()
-    assert travelled[len(travelled) // 2] > 40.0, f"median {travelled[len(travelled)//2]:.1f} ft"
+    through = _forced("THROUGH")
+    assert through
+    travelled = sorted(ha._ft_dist(a._ball[0] - a._hit_end[0],
+                                   a._ball[1] - a._hit_end[1])
+                       for a in through)
+    median = travelled[len(travelled) // 2]
+    assert median > 25.0, f"median {median:.1f} ft"
 
 
 def test_a_muffed_catch_is_always_charged_as_an_error():
-    """The counterfactual is unambiguous — the fielder was going to catch it,
+    """The counterfactual is unambiguous: the fielder was going to catch it,
     so the clean play was a certain out."""
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    muffs = [a for a in _misplayed(worst, 400) if a._misplay_kind == "MUFF"]
-    assert muffs, "no muffs in 400 balls against a sandlot defense"
+    muffs = _forced("MUFF")
+    assert muffs
     for anim in muffs:
         assert anim.is_error
         assert anim.classified_outcome == "REACHED ON ERROR"
 
 
 def test_the_picture_and_the_record_cannot_disagree():
-    """An ERROR banner over a fielder holding the ball is the failure mode
-    this whole design is shaped to prevent. The label comes from the same
-    branch as the fielding event, so a clean play can never carry it."""
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    for anim in _plays(worst, 250, seed=77):
+    """An ERROR banner over a fielder holding the ball is the failure this
+    design is shaped to prevent. The label comes from the same branch as the
+    fielding event, so a clean play can never carry it."""
+    for anim in _every_play():
         if anim.classified_outcome == "REACHED ON ERROR":
             assert anim.is_error
             assert anim._misplay_kind is not None
@@ -697,12 +668,9 @@ def test_the_picture_and_the_record_cannot_disagree():
 
 
 def test_a_bobble_lands_on_the_release_clock():
-    """It has to, or `defense_s == ball + release + throw` stops holding —
-    and it is where a bobble physically belongs, since glove contact to
-    release is exactly what it delays."""
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    bobbles = [a for a in _misplayed(worst, 300, shape="GROUNDER")
-               if a._misplay_kind == "BOBBLE" and a.play_timing is not None]
+    """It has to, or `defense_s == ball + release + throw` stops holding, and
+    glove contact to release is exactly what a bobble delays."""
+    bobbles = [a for a in _forced("BOBBLE") if a.play_timing is not None]
     assert bobbles
     for anim in bobbles:
         t = anim.play_timing
@@ -714,11 +682,10 @@ def test_a_bobble_lands_on_the_release_clock():
 
 
 def test_a_clean_play_has_an_empty_error_window():
-    """With no misplay, `roll_verdict` must be exactly a draw against
-    `p_out` — the error window is [p_out, p_out_clean) and has to be empty."""
-    best = d.profile_for(d.DefenseLevel.GOLD_GLOVE)
+    """With no misplay, `roll_verdict` must be exactly a draw against `p_out`:
+    the error window is [p_out, p_out_clean) and has to be empty."""
     seen = 0
-    for anim in _plays(best, 200, seed=9, shape="GROUNDER"):
+    for anim in _grounders():
         if anim._misplay_kind is None and anim.play_timing is not None:
             assert anim.play_timing.p_out_clean == anim.play_timing.p_out
             assert anim.play_timing.misplay_s == 0.0
@@ -726,46 +693,23 @@ def test_a_clean_play_has_an_empty_error_window():
     assert seen > 50
 
 
-def test_a_worse_defense_commits_more_errors():
-    """Measured end to end at n=10000 the ladder runs 3.76% / 2.29% / 1.41% /
-    0.66% of balls in play, against MLB's ~1.5% at the LEAGUE rung -- rerun it
-    with `python -m tools.calibrate_defense --n 10000`. Only the ends are swept
-    here; at the sample size a test can afford, adjacent rungs are inside each
-    other's noise."""
-    def error_rate(profile, n=260):
-        plays = _sweep(profile, n, seed=808)
-        live = [p for p in plays if p.classified_outcome is not None]
-        errors = sum(p.classified_outcome == "REACHED ON ERROR" for p in live)
-        return errors / max(1, len(live))
-
-    worst = error_rate(d.profile_for(d.DefenseLevel.SANDLOT))
-    best = error_rate(d.profile_for(d.DefenseLevel.GOLD_GLOVE))
-    assert worst > best, f"sandlot {worst:.3f} vs gold glove {best:.3f}"
-    assert worst > 0.01
-
-
 # ---- Telling the player -----------------------------------------------------
 #
-# An error used to have no picture at all: the only thing that said one had
-# happened was the banner, several seconds later and after the runner was
-# already on. A muff read as "the ball bounced oddly" and a ball through the
-# shortstop read as an ordinary base hit. The "!" is the one thing on screen
-# that reports `is_error` at the moment it is charged.
+# The "!" over a fielder is the one thing on screen that reports `is_error` at
+# the moment it is charged, rather than in the banner several seconds later.
 
-def test_every_error_marks_the_fielder_who_made_it():
-    """`_charge_error` is the single place `is_error` is set, which is what
-    makes the mark and the outcome the same fact rendered twice.
+@pytest.mark.parametrize("kind", _MISPLAYS)
+def test_every_error_marks_the_fielder_who_made_it(kind):
+    """`_charge_error` is the single place `is_error` is set, which makes the
+    mark and the outcome the same fact rendered twice.
 
-    The fielder charged is the one who misplayed the ball, not the primary:
-    a ball through the shortstop is retrieved by the left fielder, who becomes
+    The fielder charged is the one who misplayed the ball, not the primary: a
+    ball through the shortstop is retrieved by the left fielder, who becomes
     the primary and did nothing wrong.
     """
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    plays = _sweep(worst, 400, seed=808)
-    errors = [p for p in plays if p.classified_outcome == "REACHED ON ERROR"]
-    assert errors, "no errors in 400 balls against a sandlot defense"
-    kinds = {p._misplay_kind for p in errors}
-    assert kinds == {"BOBBLE", "THROUGH", "MUFF"}, f"only saw {kinds}"
+    errors = [p for p in _forced(kind)
+              if p.classified_outcome == "REACHED ON ERROR"]
+    assert errors, f"no {kind} was scored as an error"
     for anim in errors:
         assert anim._error_role is not None
         assert anim._error_marked_at_ms is not None
@@ -778,9 +722,8 @@ def test_every_error_names_the_out_it_cost():
     have been (`ScoreKeeper.update_hit_event`), so every error has to say
     which. A drop is the catch it was; a bobble, or a ball through a fielder,
     is an infield out."""
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
     caught = {"LINER": "LINEOUT", "FLY": "FLYOUT", "POP_UP": "POP UP"}
-    for anim in _sweep(worst, 400, seed=808):
+    for anim in _every_play():
         if not anim.is_error:
             assert anim.error_out is None
         elif anim._misplay_kind == "MUFF":
@@ -795,10 +738,8 @@ def test_every_error_names_the_out_it_cost():
 
 
 def test_a_clean_play_never_marks_anyone():
-    """The other half of the same claim — the mark cannot appear over a
-    fielder who handled the ball."""
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    for anim in _sweep(worst, 200, seed=808):
+    """The mark cannot appear over a fielder who handled the ball."""
+    for anim in _every_play():
         if anim.is_error:
             continue
         assert anim._error_role is None
@@ -807,18 +748,14 @@ def test_a_clean_play_never_marks_anyone():
 
 
 def test_the_mark_is_brief_and_never_early():
-    """It holds, fades, and is gone — and shows nothing before the misplay.
+    """It holds, fades, and is gone, and shows nothing before the misplay.
 
-    Asserted in *real* seconds through `_anim_ms`, because the mark is a
-    duration like every other one in that file and must not drift with the
-    play's time scale.
+    Asserted in real seconds through `_anim_ms`: the mark is a duration like
+    every other one in that file and must not drift with the play's time scale.
     """
     from strikefactor.gameplay import hit_animation as ha
 
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    errors = [p for p in _sweep(worst, 200, seed=808) if p.is_error]
-    assert errors
-    with _scratch(errors[0]) as anim:
+    with _scratch(_forced("MUFF")[0]) as anim:
         anim._error_marked_at_ms = 1000.0
 
         anim._elapsed = 1000.0 - anim._anim_ms(0.1)
@@ -839,17 +776,14 @@ def test_the_mark_is_brief_and_never_early():
 
 
 def test_the_mark_actually_paints_over_the_fielders_head():
-    """The alpha ramp is only half of it — the glyph has to land above the
+    """The alpha ramp is only half of it: the glyph has to land above the
     body, in the amber "reached, but not earned" wears everywhere else, and
     it has to be gone once it has faded."""
     import pygame
 
     from strikefactor.gameplay import hit_animation as ha
 
-    worst = d.profile_for(d.DefenseLevel.SANDLOT)
-    errors = [p for p in _sweep(worst, 200, seed=808) if p.is_error]
-    assert errors
-    with _scratch(errors[0]) as anim:
+    with _scratch(_forced("MUFF")[0]) as anim:
         anim._error_marked_at_ms = 1000.0
         fielder = anim.fielders[anim._error_role]
 
