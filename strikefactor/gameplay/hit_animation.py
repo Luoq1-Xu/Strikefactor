@@ -2146,7 +2146,8 @@ class HitAnimation:
         self.runner = None if outcome == "FOUL" else runner_motion.BatterRun(
             infield_timing.home_to_first_s(self._runner_handedness,
                                           self._runner_sprint_fts(),
-                                          self._runner_difficulty_offset_s))
+                                          self._runner_difficulty_offset_s),
+            runner_motion.batters_box_ft(self._runner_handedness))
         if self.runner is not None:
             self._circuits["B"] = runner_motion.CircuitRun(self.runner, self._runner_sprint_fts(),
                                                           run_through_first=self.shape == "GROUNDER")
@@ -2157,7 +2158,8 @@ class HitAnimation:
             # follow it are written against one; this one never leaves home.
             # League speed rather than `_runner_sprint_fts`, which draws one.
             self._circuits["B"] = runner_motion.CircuitRun(
-                None, infield_timing.SPRINT_SPEED_LEAGUE_FTS, target_base=0)
+                None, infield_timing.SPRINT_SPEED_LEAGUE_FTS, target_base=0,
+                box_ft=runner_motion.batters_box_ft(self._runner_handedness))
         # Occupied bases remain visible on fouls too. Only live fair balls
         # send these runners; a foul leaves them holding their starting bags.
         if initial_bases is None:
@@ -2168,13 +2170,19 @@ class HitAnimation:
             self._live_running = True  # capture exact contacts before a possible third-out catch
         for base in initial_bases:
             self._circuits[str(base)] = runner_motion.CircuitRun(
-                None, infield_timing.SPRINT_SPEED_LEAGUE_FTS, start_base=base)
+                None, infield_timing.SPRINT_SPEED_LEAGUE_FTS, start_base=base,
+                lead_ft=runner_motion.LEAD_FT[base])
             if fair_ball and (self.shape == "GROUNDER" or self._two_outs):
                 # With two outs, a catch ends the inning: run on contact
                 # instead of waiting to tag. Ground balls also send runners.
                 # Their physical contacts are later scored from the same
                 # routes; a catch or force third out cancels resulting runs.
                 self._circuits[str(base)].commit_next(0.20)
+            else:
+                # A ball in the air with fewer than two out, or a foul: back
+                # to the bag, to tag up or because the ball is dead. Until he
+                # gets there he can be doubled off a catch.
+                self._circuits[str(base)].return_from_lead()
         if outcome == "HOME RUN":
             self._live_running = True
             crossing = self._path_fraction_at_wall(1.0)
@@ -2282,6 +2290,27 @@ class HitAnimation:
         if self.flight_path is None:
             return _lerp(HOME, self._hit_end, progress)
         return _to_screen(*self.flight_path.point_ft(progress))
+
+    @property
+    def distance_ft(self):
+        """How far this ball was hit, in real feet from home plate, or None.
+
+        Statcast's convention. An airborne ball answers with the end of
+        `flight_path`: where it comes down, or where a ball off the wall or
+        over it *would* have. A home run answers with `hr_distance_ft`, which
+        is that same point, so the review's number and the one drawn on the
+        field cannot differ. A grounder answers with its first bounce
+        (`ball_flight.first_bounce_distance_ft`), not with how far it rolled —
+        the end of its path is where it stops, which is a different question.
+        """
+        if self.hr_distance_ft is not None:
+            return self.hr_distance_ft
+        if self.flight_path is None:
+            return None
+        if self.shape == "GROUNDER":
+            return round(ball_flight.first_bounce_distance_ft(
+                self.launch_deg, self.exit_velocity_mph))
+        return round(math.hypot(*self.flight_path.endpoint_ft))
 
     # ---- Setup ----------------------------------------------------------
 
@@ -5052,7 +5081,8 @@ class HitAnimation:
         eligible = [(rid, r) for rid, r in self._circuits.items()
                     if (rid == "B" or grounded or two_out_flight
                         or self.baserunning.can_override(rid)) and r.target_base < 4
-                    and now_s >= r.arrival_s - 0.45 and r.stopped_at_s is None
+                    and (now_s >= r.arrival_s - 0.45 or r.on_lead(now_s))
+                    and r.stopped_at_s is None
                     and not r.returning
                     and not (rid == "B" and self._force_turn and r.target_base == 1
                              and now_s < max(self.runner_first_s,
@@ -5085,7 +5115,8 @@ class HitAnimation:
             decision_s = now_s + TAG_UP_REACTION_S if caught else now_s
             if caught and self.baserunning.can_override(rid):
                 decision_s = max(now_s, self.baserunning.opened_s)
-            preview = route.preview_next(decision_s)
+            # After a catch a runner still off his lead goes by way of his bag.
+            preview = route.preview_next(decision_s, retouch=caught)
             runner_s = preview.arrival_s
             released = bool(self._return_legs and now_s >= self._return_legs[0].release_s)
             if released and nxt == self._return_base:
@@ -6141,7 +6172,10 @@ class HitAnimation:
         """
         self._duties = tag_up.duties(self._circuits, touch_s)
         for rid, duty in sorted(self._duties.items()):
-            self._running_events.append(RunningEvent(touch_s, "LEFT EARLY", rid, duty.base))
+            # A runner still getting back from his lead owes the retouch like
+            # anyone else off his bag, but he did not leave early.
+            if not self._circuits[rid].on_lead(touch_s):
+                self._running_events.append(RunningEvent(touch_s, "LEFT EARLY", rid, duty.base))
 
     def _render_post_fielding(self, elapsed):
         """Ball rendering during the post-catch sub-animation.
@@ -6921,7 +6955,7 @@ class HitAnimation:
         base = route.base_at(now_s)
         state = ("out" if out_s is not None and motion_s >= out_s
                  else "holding" if now_s >= route.arrival_s and base != 4
-                 else "returning" if route.returning
+                 else "returning" if route.returning or route.on_lead(now_s)
                  else "scored" if base == 4
                  else "sliding" if now_s >= route.arrival_s - 0.25 and route.target_base > 1 else "running")
         # Retiring the batter ends legal movement at the original out time.

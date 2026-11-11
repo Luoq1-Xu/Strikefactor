@@ -360,3 +360,26 @@ def test_caught_air_ball_stops_runner_and_never_makes_a_first_base_call(monkeypa
     assert anim.presentation_frame().runner == caught
     assert anim.presentation_frame().first_base_call is None
     assert anim.classified_outcome == "FLYOUT"
+
+
+@pytest.mark.parametrize("hand,side", [("R", -1), ("L", 1)])
+def test_the_batter_starts_in_his_own_box_and_still_arrives_on_time(hand, side):
+    """He was drawn standing on the plate. A right-hander's box is on the
+    third-base side; the fitted home-to-first time is unchanged by it."""
+    game = SimpleNamespace(batter=SimpleNamespace(get_handedness=lambda: hand))
+    anim = ha.HitAnimation(game, "IN_PLAY", lambda: None, quality=0.8,
+                           batted_ball_type="GROUNDER", ev_mph=95.0)
+    start = anim.runner.position_at(0)
+    assert start == anim._circuits["B"].position_at(0)
+    assert start[0] * side > 2 and start != (0.0, 0.0)
+    assert anim.runner_frame(0).pos[0] * side > ha.HOME[0] * side
+    assert anim.runner.position_at(anim.runner.arrival_s) == it.FIRST_BASE_FT
+    assert anim.runner.arrival_s == BatterRun(anim.runner.arrival_s).arrival_s
+    # Runs through the bag along the line he came in on.
+    past = anim.runner.position_at(anim.runner.arrival_s + 0.2)
+    assert math.dist(start, past) > math.dist(start, it.FIRST_BASE_FT)
+
+    foul = ha.HitAnimation(game, "FOUL", lambda: None, quality=0.3,
+                           batted_ball_type="FLY", ev_mph=80.0, launch_deg=60.0)
+    if "B" in foul._circuits:
+        assert foul._circuits["B"].position_at(1.0) == start

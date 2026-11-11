@@ -9,6 +9,7 @@ import pytest
 from strikefactor import outcomes
 from strikefactor.gameplay import defense
 from strikefactor.gameplay import hit_animation as ha
+from strikefactor.gameplay import runner_motion
 from strikefactor.gameplay.base_geometry import BASE_FT
 from strikefactor.gameplay.fielding_record import FieldingRecorder
 from strikefactor.helpers import Runner, ScoreKeeper
@@ -51,8 +52,10 @@ def test_existing_runners_break_on_every_fair_contact_with_two_outs(monkeypatch,
             assert runner.state == "running"
             assert math.dist(runner.pos, starting_pos) > 1
         else:
-            assert runner.state == "holding"
-            assert runner.pos == pytest.approx(starting_pos)
+            # Not going: on his way back to the bag from his lead.
+            lead = ha._to_screen(*runner_motion.lead_point_ft(int(runner.runner_id)))
+            assert runner.state == "returning"
+            assert 1 < math.dist(runner.pos, starting_pos) < math.dist(lead, starting_pos)
 
 
 @pytest.mark.parametrize("hand", ["R", "L"])
@@ -127,7 +130,12 @@ def test_two_out_foul_keeps_existing_runners_visible_on_their_bases(hand):
     record = _finish(anim, 250)
     assert len(initial.runners) == 3
     assert initial.runner is not None
-    assert all(f.runners == initial.runners and f.runner == initial.runner for f in record.frames)
-    assert all(r.state == "holding" for r in initial.runners)
+    assert all(f.runner == initial.runner for f in record.frames)
+    # They walk back from their leads and stay on their own bags.
+    assert all(r.state in ("returning", "holding") and r.base == int(r.runner_id)
+               for f in record.frames for r in f.runners)
+    for r in record.frames[-1].runners:
+        assert r.state == "holding"
+        assert r.pos == pytest.approx(ha._to_screen(*BASE_FT[int(r.runner_id)]))
     assert record.running_result is None
     assert not anim._running_events

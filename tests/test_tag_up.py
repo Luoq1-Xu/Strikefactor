@@ -163,11 +163,12 @@ def test_first_touch_eligibility_uses_contact_intervals_including_a_pre_catch_re
 
 def test_first_touch_can_precede_the_completed_catch():
     anim = _animation()
-    anim._first_touch_s = 0.3  # the ball is bobbled before eventual secure possession
-    _at(anim, 0.4)
+    # Late enough that he is back on the bag from his lead when it is touched.
+    anim._first_touch_s = 1.5  # the ball is bobbled before eventual secure possession
+    _at(anim, 1.6)
     assert anim.send_runner()
-    _catch(anim, 0.8)
-    assert anim._first_touch_s == 0.3
+    _catch(anim, 2.0)
+    assert anim._first_touch_s == 1.5
     assert not anim._duties
     assert not any(r.kind == "appeal" for r in _finish(anim).running_result.retirements)
 
@@ -409,7 +410,7 @@ def test_selector_migration_preserves_custom_keys_and_warnings_render_in_replay(
     anim = _animation((1, 3))
     _at(anim, 0.4)
     assert anim.send_runner()
-    _catch(anim, 1.0)
+    _catch(anim, 1.2)  # the runner on first is back from his lead by now
     pygame.font.init()
     frame = anim.presentation_frame()
     assert frame.send_control[10] == "Tab"

@@ -122,7 +122,7 @@ def test_deep_fly_still_scores_a_legitimate_sacrifice_from_third(game_mode, outs
     assert runner.scored_s < anim._return_legs[-1].arrival_s
 
 
-def test_third_out_catch_stops_runners_who_already_broke_on_contact():
+def test_third_out_catch_stops_runners_who_already_broke_on_contact(no_leads):
     anim = _catch((0, 370), bases=(2, 3), outs=2)
     assert all(route.position_at(1.0) != BASE_FT[route.start_base]
                for rid, route in anim._circuits.items() if rid != "B")

@@ -17,9 +17,25 @@ from strikefactor.gameplay.base_geometry import BASE_FT
 from strikefactor.gameplay.infield_timing import FIRST_BASE_FT
 
 
+# Where the batter stands, in field feet from the plate's apex: the middle of
+# his box, 6 in off a 17 in plate and 4 ft wide, level with the plate's centre.
+# `+x` is the first-base side, so a right-hander is at `-x`.
+BATTERS_BOX_OFFSET_FT = (3.2, 0.7)
+
+
+def batters_box_ft(handedness):
+    """The batter's standing spot for `handedness` ("L" or anything else)."""
+    side = 1.0 if handedness == "L" else -1.0
+    return (side * BATTERS_BOX_OFFSET_FT[0], BATTERS_BOX_OFFSET_FT[1])
+
+
 @dataclass(frozen=True)
 class BatterRun:
     arrival_s: float
+    # Where the run starts. **Drawing only**: `arrival_s` is a fitted
+    # home-to-first time that already starts in the box, on each side of the
+    # plate, so the origin changes the line he runs and not when he gets there.
+    origin: tuple = (0.0, 0.0)
 
     @property
     def start_delay_s(self):
@@ -37,14 +53,19 @@ class BatterRun:
         t = max(0.0, elapsed_s - self.start_delay_s)
         ramp = self.acceleration_s
         if elapsed_s >= self.arrival_s:
-            # Run through the bag, with a short deceleration on the far side.
+            # Run through the bag, with a short deceleration on the far side,
+            # along the line he came in on.
             since = elapsed_s - self.arrival_s
-            distance = 90.0 + 10.0 * (1.0 - math.exp(-self.cruise_fts * since / 10.0))
-        elif t < ramp:
+            beyond = 10.0 * (1.0 - math.exp(-self.cruise_fts * since / 10.0))
+            line = math.dist(self.origin, FIRST_BASE_FT)
+            return tuple(b + (b - a) * beyond / line
+                         for a, b in zip(self.origin, FIRST_BASE_FT))
+        if t < ramp:
             distance = self.cruise_fts * t * t / (2 * ramp)
         else:
             distance = self.cruise_fts * (t - ramp / 2)
-        return tuple(axis * distance / 90.0 for axis in FIRST_BASE_FT)
+        return tuple(a + (b - a) * distance / 90.0
+                     for a, b in zip(self.origin, FIRST_BASE_FT))
 
 
 @dataclass(frozen=True)
@@ -112,6 +133,26 @@ def _corner_direction(base):
 # forward or retracing.
 ROUNDING_SPEED_SHARE = 0.72
 
+# How far off his bag a runner is when the ball is hit: the standing lead plus
+# the shuffle he takes as the pitch is delivered (primary + secondary).
+LEAD_FT = {1: 18.0, 2: 20.0, 3: 15.0}
+# The lead off third is taken in foul ground, so a batted ball that hits him
+# is not an out.
+THIRD_LEAD_FOUL_FT = 3.0
+# How long after contact a runner who is not going takes to start back.
+LEAD_RETURN_REACTION_S = 0.20
+
+
+def lead_point_ft(base, lead_ft=None):
+    """Where a runner leading off `base` stands at contact."""
+    lead = LEAD_FT[base] if lead_ft is None else lead_ft
+    along = _unit(tuple(b - a for a, b in zip(BASE_FT[base], BASE_FT[base + 1])))
+    point = tuple(a + lead * d for a, d in zip(BASE_FT[base], along))
+    if base == 3:
+        foul = THIRD_LEAD_FOUL_FT * min(1.0, lead / max(1e-9, LEAD_FT[3]))
+        point = (point[0] - foul / math.sqrt(2), point[1] - foul / math.sqrt(2))
+    return point
+
 
 @dataclass(frozen=True)
 class RunLeg:
@@ -124,6 +165,9 @@ class RunLeg:
     start_direction: tuple | None = None
     end_direction: tuple | None = None
     cutoff_s: float = math.inf
+    # Going back to the bag he led off, having never left it for another. It
+    # puts him on his base again but is not a base touched on the way round.
+    lead_return: bool = False
 
     @cached_property
     def samples(self):
@@ -200,6 +244,12 @@ class CircuitRun:
     returning: bool = False
     run_through_first: bool = False  # keep the first-leg deceleration beyond the bag when holding
     advance_used: bool = False  # a corrective return never grants a new automatic advance
+    box_ft: tuple | None = None  # where a batter who never leaves home is standing
+    # Feet off `start_base` at contact. A runner with a lead is not on his bag
+    # at time zero: he either breaks from the lead (`commit_next`) or goes
+    # back to the bag (`return_from_lead`), and until he does either he owes a
+    # retouch on a catch like anyone else who is off his base.
+    lead_ft: float = 0.0
 
     def __post_init__(self):
         if self.start_base:
@@ -213,8 +263,27 @@ class CircuitRun:
         # by the old running-start efficiency would charge those losses twice.
         return max(1.0, self.sprint_fts)
 
+    @property
+    def lead_point(self):
+        return lead_point_ft(self.start_base, self.lead_ft)
+
+    def on_lead(self, time_s):
+        """Has he neither left his lead for the next base nor got back to his own?"""
+        if self.lead_ft <= 0 or self.returning or self.target_base != self.start_base:
+            return False
+        if not self.pieces:
+            return True
+        return (len(self.pieces) == 1 and self.pieces[0].lead_return
+                and time_s < min(self.pieces[0].arrival_s, self.pieces[0].cutoff_s))
+
+    def return_from_lead(self, time_s=LEAD_RETURN_REACTION_S):
+        """Go back to the bag: the ball is in the air, or it is dead."""
+        if self.on_lead(time_s) and not self.pieces:
+            self.pieces.append(RunLeg(self.lead_point, self.start_base, time_s,
+                                      self.top_fts, lead_return=True))
+
     def arrival_at(self, base):
-        if base == self.start_base:
+        if base == self.start_base and self.lead_ft <= 0:
             return 0.0
         for piece in self.pieces:
             if piece.base == base and piece.arrival_s <= piece.cutoff_s:
@@ -235,6 +304,10 @@ class CircuitRun:
         for piece in self.pieces:
             if time_s <= min(piece.cutoff_s, piece.arrival_s):
                 return piece.position_at(time_s)
+        if self.target_base == 0 and self.box_ft is not None:
+            return self.box_ft
+        if not self.pieces and self.lead_ft > 0 and self.target_base == self.start_base:
+            return self.lead_point
         return BASE_FT[self.target_base]
 
     def velocity_at(self, time_s):
@@ -263,14 +336,23 @@ class CircuitRun:
                 and time_s < min(self.first_cutoff_s, self.first.arrival_s)):
             self.first_cutoff_s = time_s
 
-    def commit_next(self, time_s):
-        """Change only the unplayed tail; committed movement never jumps."""
+    def commit_next(self, time_s, *, retouch=False):
+        """Change only the unplayed tail; committed movement never jumps.
+
+        A runner still on his lead breaks for the next base from where he is.
+        `retouch` is for a ball that was caught: he has to touch his own bag
+        first, so he carries on to it and goes from there.
+        """
         if self.target_base >= 4 or self.stopped_at_s is not None or self.returning:
             return False
         self.advance_used = True
         current, nxt = self.target_base, self.target_base + 1
         origin = BASE_FT[current]
-        if time_s < self.arrival_s:
+        if self.on_lead(time_s) and not retouch:
+            origin = self.position_at(time_s)
+            self._truncate(time_s)
+            start, initial, direction = time_s, 0.0, None
+        elif time_s < self.arrival_s:
             point = self.position_at(time_s)
             velocity = self.velocity_at(time_s)
             speed = min(self.top_fts, math.hypot(*velocity))
@@ -294,9 +376,9 @@ class CircuitRun:
         self.target_base = nxt
         return True
 
-    def preview_next(self, time_s):
+    def preview_next(self, time_s, *, retouch=False):
         projected = copy.deepcopy(self)
-        projected.commit_next(time_s)
+        projected.commit_next(time_s, retouch=retouch)
         return projected
 
     def projected_next(self, time_s):
@@ -305,7 +387,8 @@ class CircuitRun:
     def touches(self, through_s=math.inf):
         if self.stopped_at_s is not None:
             through_s = min(through_s, self.stopped_at_s)
-        contacts = [(p.base, p.arrival_s) for p in self.pieces if p.arrival_s <= p.cutoff_s]
+        contacts = [(p.base, p.arrival_s) for p in self.pieces
+                    if p.arrival_s <= p.cutoff_s and not p.lead_return]
         if self.first is not None and self.first.arrival_s <= self.first_cutoff_s:
             contacts.insert(0, (1, self.first.arrival_s))
         return tuple((b, t) for b, t in contacts if t <= through_s)
@@ -322,7 +405,7 @@ class CircuitRun:
         """
         out_s = math.inf if self.stopped_at_s is None else self.stopped_at_s
         arrivals = []
-        if base == self.start_base and self.start_base > 0:
+        if base == self.start_base and self.start_base > 0 and self.lead_ft <= 0:
             arrivals.append((0.0, 0))
         if base == 1 and self.first is not None and self.first.arrival_s <= self.first_cutoff_s:
             arrivals.append((self.first.arrival_s, 0))

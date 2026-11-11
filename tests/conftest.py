@@ -96,3 +96,15 @@ def uncaught(anim):
     """
     anim._check_in_flight_intercept = lambda: False
     return anim
+
+
+@pytest.fixture
+def no_leads(monkeypatch):
+    """Runners start on their bags, as they did before leads existed.
+
+    For scenarios whose clock was written against a runner covering the full
+    90 ft -- a catch placed just before he arrives, a pickup timed so a feed
+    just beats him. Those are tests of the race, not of where he started.
+    """
+    from strikefactor.gameplay import runner_motion
+    monkeypatch.setattr(runner_motion, "LEAD_FT", {1: 0.0, 2: 0.0, 3: 0.0})

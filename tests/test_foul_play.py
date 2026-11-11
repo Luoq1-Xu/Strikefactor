@@ -199,8 +199,9 @@ def test_the_batter_stays_in_the_box_and_runners_hold_while_it_is_up(hand, sure_
             break
         first = first or frame
         assert frame.runner == first.runner, "the batter left the box"
-        assert all(r.state == "holding" for r in frame.runners)
-        assert frame.runners == first.runners
+        # Back to the bag from the lead, and no further.
+        assert all(r.state in ("returning", "holding") and r.base == int(r.runner_id)
+                   for r in frame.runners)
         assert not frame.send_control, "nobody runs on a foul in the air"
 
 
@@ -211,7 +212,8 @@ def test_a_foul_nobody_reaches_is_a_dead_strike(sure_hands):
     assert anim.foul_result == outcomes.FOUL_LANDED
     assert anim.classified_outcome == "FOUL"
     assert anim.running_result is None
-    assert all(r.state == "holding" for f in frames for r in f.runners)
+    assert all(r.state in ("returning", "holding") for f in frames for r in f.runners)
+    assert all(r.state == "holding" for r in frames[-1].runners)
 
 
 def test_a_dropped_foul_fly_is_a_strike_with_the_error_marked(monkeypatch):

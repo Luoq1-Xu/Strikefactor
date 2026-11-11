@@ -1,5 +1,6 @@
 """Replay captures what happened without ever running the play a second time."""
 
+import math
 import random
 from dataclasses import FrozenInstanceError, replace
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 import pygame
 import pytest
 
+from strikefactor.gameplay import ball_flight
 from strikefactor.gameplay.fielding_record import FieldingEvent, FieldingRecorder
 from strikefactor.gameplay.hit_animation import HitAnimation
 from strikefactor.ui.fielding_renderer import draw_frame
@@ -281,3 +283,32 @@ def test_the_cursor_is_hidden_over_the_play_and_back_when_the_pitch_ends(monkeyp
     PitchSimulation.run(sim)
     assert seen == [False]
     assert pygame.mouse.get_visible()
+
+
+@pytest.mark.parametrize("shape,outcome", [(s, o) for s in ("GROUNDER", "LINER", "FLY")
+                                          for o in ("IN_PLAY", "FOUL", "HOME RUN")])
+def test_every_batted_ball_records_a_distance(shape, outcome):
+    """The review's DISTANCE readout used to be `hr_distance_ft`, so it was
+    blank on everything but a home run. Statcast's convention: where an
+    airborne ball comes down, and a grounder's first bounce — not its roll."""
+    animation, recorder = play(shape=shape, outcome=outcome)
+    assert recorder.record.distance_ft == animation.distance_ft > 0
+    if outcome == "HOME RUN":
+        assert animation.distance_ft == animation.hr_distance_ft
+        return
+    assert animation.hr_distance_ft is None
+    if shape == "GROUNDER":
+        expected = ball_flight.first_bounce_distance_ft(2.0, 95.0)
+        assert expected < math.hypot(*animation.flight_path.endpoint_ft)
+    else:
+        expected = math.hypot(*animation.flight_path.endpoint_ft)
+    assert animation.distance_ft == pytest.approx(expected, abs=0.5)
+
+
+def test_first_bounce_is_a_projectile_from_contact_height():
+    """96.3 mph at 3 degrees read 102 ft on Statcast; from ground level the
+    same ball carries 64 ft, and anything hit downward carries 0."""
+    assert ball_flight.first_bounce_distance_ft(3.0, 96.3) == pytest.approx(102, abs=10)
+    assert 0 < ball_flight.first_bounce_distance_ft(-8.0, 96.3) < 30
+    assert ball_flight.first_bounce_distance_ft(3.0, 96.3, 0.0) == pytest.approx(
+        ball_flight.carry_distance_ft(3.0, 96.3))

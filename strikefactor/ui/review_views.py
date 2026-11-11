@@ -150,7 +150,7 @@ class FieldingView:
             stats.append(running.display_name)
         for label, value, unit in [("EXIT", self.record.exit_velocity_mph, "MPH"),
                                    ("LAUNCH", self.record.launch_angle_deg, "DEG"),
-                                   ("DISTANCE", self.record.hr_distance_ft, "FT")]:
+                                   ("DISTANCE", self.record.distance_ft, "FT")]:
             if value is not None:
                 stats.append(f"{label} {value:.0f} {unit}")
         if self.record.fielder_role:

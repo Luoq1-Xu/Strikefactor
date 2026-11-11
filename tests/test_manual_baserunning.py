@@ -319,7 +319,7 @@ def test_released_throw_is_preserved_when_a_new_runner_becomes_a_threat():
 
 
 @pytest.mark.parametrize("step", [16, 250])
-def test_queued_send_changes_an_unreleased_throw_after_visible_rounding(step):
+def test_queued_send_changes_an_unreleased_throw_after_visible_rounding(step, no_leads):
     anim = _animation(bases=(2,), shape="GROUNDER")
     _early_send(anim)
     _pickup(anim, time=3.0)
