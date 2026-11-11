@@ -200,7 +200,11 @@ def test_home_run_banner_at_the_fence_keeps_scoring_and_publication_once(monkeyp
     assert game.last_fielding_play is None
     assert anim._elapsed < anim._anim_ms(anim._circuits["B"].arrival_s)
     if action == "watch":
-        sim._handle_hit_animation_phase(anim._anim_ms(anim._circuits["B"].arrival_s + 1), 0.016)
+        # Watched to its end, however long this ball takes to come down: the
+        # play is not over a fixed time after the batter touches home.
+        while "publish" not in calls and t < 60000:
+            t += 100
+            sim._handle_hit_animation_phase(t, 0.016)
         assert calls == ["banner", "publish"]
         assert anim.runner_frame(anim._elapsed).state == "scored"
     else:

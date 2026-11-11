@@ -7,9 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from strikefactor import outcomes
-from strikefactor.gameplay import defense
+from strikefactor.gameplay import defense, runner_motion
 from strikefactor.gameplay import hit_animation as ha
-from strikefactor.gameplay import runner_motion
 from strikefactor.gameplay.base_geometry import BASE_FT
 from strikefactor.gameplay.fielding_record import FieldingRecorder
 from strikefactor.helpers import Runner, ScoreKeeper

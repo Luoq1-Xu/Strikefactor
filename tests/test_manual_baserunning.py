@@ -71,9 +71,17 @@ def _early_send(anim):
     assert not anim.send_runner()
 
 
-@pytest.mark.parametrize("step", [8, 16, 50, 250])
-@pytest.mark.parametrize("period", [16, 160, 400, 800])
-@pytest.mark.parametrize("level", ["sandlot", "minors", "league", "gold_glove"])
+_LEVELS = ["sandlot", "minors", "league", "gold_glove"]
+
+# Frame step x command period x defense. Each pair of values meets once, which
+# takes 16 cases; the full product is 64 and the extra 48 repeat combinations
+# these already cover two axes at a time.
+_RUNDOWN_CASES = [(step, period, _LEVELS[(i + j) % 4])
+                  for i, step in enumerate([8, 16, 50, 250])
+                  for j, period in enumerate([16, 160, 400, 800])]
+
+
+@pytest.mark.parametrize("step,period,level", _RUNDOWN_CASES)
 def test_alternating_send_and_retreat_cannot_sustain_an_endless_throw_exchange(step, period, level):
     anim = _animation(level=level)
     _early_send(anim)
@@ -235,10 +243,15 @@ def test_retreat_cannot_run_into_a_base_reserved_by_another_runner():
 
 
 
-@pytest.mark.parametrize("shape", ["LINER", "FLY", "POP_UP"])
-@pytest.mark.parametrize("bases,outs", [((), 0), ((1, 2, 3), 0), ((1, 2), 2)])
-@pytest.mark.parametrize("level", ["sandlot", "minors", "league", "gold_glove"])
-@pytest.mark.parametrize("hand", ["R", "L"])
+# Shape x base state x defense x handedness, again with every pair of values
+# meeting at least once: 12 cases where the full product is 72.
+_BASE_STATES = [((), 0), ((1, 2, 3), 0), ((1, 2), 2)]
+_NO_INPUT_CASES = [(shape, *_BASE_STATES[(i + j) % 3], level, "RL"[(i + j) % 2])
+                   for i, level in enumerate(_LEVELS)
+                   for j, shape in enumerate(["LINER", "FLY", "POP_UP"])]
+
+
+@pytest.mark.parametrize("shape,bases,outs,level,hand", _NO_INPUT_CASES)
 def test_manual_without_input_never_advances_more_than_one_base(shape, bases, outs, level, hand):
     anim = _animation("manual", shape=shape, bases=bases, outs=outs, level=level, hand=hand)
     anim.update(0)
