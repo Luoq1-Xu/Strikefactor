@@ -19,26 +19,11 @@ import pytest
 
 from strikefactor.gameplay import ball_flight, ground_roll, infield_timing
 from strikefactor.gameplay import hit_animation as ha
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubSettings:
-    def get_difficulty_multipliers(self):
-        return {"out_probability_modifier": 1.0}
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
-        self.settings_manager = _StubSettings()
+from tools import sim
 
 
 def _make(shape="GROUNDER", quality=0.8):
-    return ha.HitAnimation(_StubGame(), outcome="IN_PLAY",
+    return ha.HitAnimation(sim.StubGame(out_probability_modifier=1.0), outcome="IN_PLAY",
                            on_complete=lambda: None, quality=quality,
                            batted_ball_type=shape)
 
@@ -270,10 +255,7 @@ def test_the_throw_the_player_sees_is_the_throw_that_decided_the_play():
     seen = []
     for i in range(120):
         anim = _make("GROUNDER", quality=0.5 + (i % 40) / 80.0)
-        t = 0
-        while not anim.finished and t < 25000:
-            t += 16
-            anim.update(t)
+        sim.play_out(anim, max_ms=25000)
         if anim.play_timing is not None and anim._go_throw_ms:
             seen.append((anim.play_timing.throw_flight_s, anim._go_throw_ms))
     assert seen, "no throw to first was played"

@@ -43,24 +43,11 @@ from strikefactor.gameplay.hit_animation import (
     OUTFIELD_ROLES,
     HitAnimation,
 )
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
+from tools import sim
 
 
 def _play(anim, max_ms=20000, step=16):
-    t = 0
-    while not anim.finished and t < max_ms:
-        t += step
-        anim.update(t)
-    return anim
+    return sim.play_out(anim, step, max_ms)
 
 
 # How high up the face the fixture's wall ball arrives. Chest height at the
@@ -101,7 +88,7 @@ def _wall_ball_ev(spray_deg, launch_deg=30.0, height_ft=_WALL_BALL_HEIGHT_FT):
 
 def _wall_ball(seed, spray_deg=0.0, launch_deg=30.0):
     random.seed(seed)
-    anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=0.9, batted_ball_type="FLY", spray_deg=spray_deg,
                         launch_deg=launch_deg,
                         ev_mph=_wall_ball_ev(spray_deg, launch_deg))
@@ -111,7 +98,7 @@ def _wall_ball(seed, spray_deg=0.0, launch_deg=30.0):
 
 def _pop_up(seed, ev_mph, spray_deg=18.0, launch_deg=52.0):
     random.seed(seed)
-    return HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    return HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=0.75, batted_ball_type="POP_UP",
                         spray_deg=spray_deg, launch_deg=launch_deg, ev_mph=ev_mph)
 
@@ -172,7 +159,7 @@ def test_a_ball_over_a_fielders_head_is_not_caught():
     through a whole play: same fielder, same flight, two heights."""
     def liner():
         random.seed(4)
-        return HitAnimation(_StubGame(), outcome="IN_PLAY",
+        return HitAnimation(sim.StubGame(), outcome="IN_PLAY",
                             on_complete=lambda: None, quality=0.8,
                             batted_ball_type="LINER", spray_deg=0.0,
                             launch_deg=18.0, ev_mph=100.0)
@@ -190,7 +177,7 @@ def test_the_catch_ceiling_is_asked_of_the_flight_and_not_the_picture():
     else cannot buy a catch — which it could when the gate read the drawn
     lift, and the drawn lift was `random.uniform(25, 40)` on a line drive."""
     random.seed(11)
-    anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=0.8, batted_ball_type="LINER", spray_deg=0.0,
                         launch_deg=18.0, ev_mph=100.0)
     f = anim.fielders["CF"]
@@ -242,7 +229,7 @@ def test_a_ball_that_reaches_the_wall_over_the_glove_is_not_caught():
 
     for seed in range(8):
         random.seed(seed)
-        anim = _play(HitAnimation(_StubGame(), outcome="IN_PLAY",
+        anim = _play(HitAnimation(sim.StubGame(), outcome="IN_PLAY",
                                   on_complete=lambda: None, quality=0.9,
                                   batted_ball_type="FLY", spray_deg=spray_deg,
                                   launch_deg=launch_deg, ev_mph=ev))
@@ -303,7 +290,7 @@ def test_a_ball_that_clears_the_fence_is_still_a_home_run():
     ev = _wall_ball_ev(0.0) + 12.0
     assert park.fence_verdict(30.0, ev, spray.field_angle_rad(0.0, 1.0)) == park.OUT_OF_PARK
     random.seed(5)
-    anim = _play(HitAnimation(_StubGame(), outcome="HOME RUN",
+    anim = _play(HitAnimation(sim.StubGame(), outcome="HOME RUN",
                               on_complete=lambda: None, quality=0.9,
                               batted_ball_type="FLY", spray_deg=0.0,
                               launch_deg=30.0, ev_mph=ev))
@@ -375,7 +362,7 @@ def test_no_airborne_shape_excludes_a_fielder_by_shape_alone():
         pool = set(_pop_up(0, 95.0)._eligible_intercept_pool()) if shape == "POP_UP" else None
         if pool is None:
             random.seed(0)
-            anim = HitAnimation(_StubGame(), outcome="IN_PLAY",
+            anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY",
                                 on_complete=lambda: None, quality=0.8,
                                 batted_ball_type=shape, spray_deg=10.0)
             pool = set(anim._eligible_intercept_pool())

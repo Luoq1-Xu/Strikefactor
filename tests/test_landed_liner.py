@@ -1,19 +1,11 @@
 """A short line drive picked up on the grass can still be thrown to first."""
 
 from strikefactor.gameplay import hit_animation as ha
-
-
-class _Batter:
-    def get_handedness(self):
-        return "R"
-
-
-class _Game:
-    batter = _Batter()
+from tools import sim
 
 
 def _fielded_liner(role="SS", fielded_ms=800.0):
-    anim = ha.HitAnimation(_Game(), "IN_PLAY", lambda: None, quality=0.8,
+    anim = ha.HitAnimation(sim.StubGame(), "IN_PLAY", lambda: None, quality=0.8,
                            batted_ball_type="LINER", spray_deg=0.0,
                            ev_mph=90.0, launch_deg=12.0)
     fielder = anim.fielders[role]

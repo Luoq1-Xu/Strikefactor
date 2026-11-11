@@ -24,39 +24,13 @@ from tools import sim
 pytestmark = pytest.mark.slow
 
 
-class _StubBatter:
-    def __init__(self, hand="R"):
-        self._hand = hand
-
-    def get_handedness(self):
-        return self._hand
-
-
-class _StubSettings:
-    def __init__(self, modifier=1.0):
-        self._m = modifier
-
-    def get_difficulty_multipliers(self):
-        return {"out_probability_modifier": self._m}
-
-
-class _StubGame:
-    def __init__(self, hand="R", modifier=1.0):
-        self.batter = _StubBatter(hand)
-        self.settings_manager = _StubSettings(modifier)
-
-
 def _play(seed, quality, hand="R", modifier=1.0, spray_deg=0.0):
     """Run one grounder to completion; returns the finished animation."""
     random.seed(seed)
-    anim = ha.HitAnimation(_StubGame(hand, modifier), outcome="IN_PLAY",
+    anim = ha.HitAnimation(sim.StubGame(hand, modifier), outcome="IN_PLAY",
                            on_complete=lambda: None, quality=quality,
                            batted_ball_type="GROUNDER", spray_deg=spray_deg)
-    t = 0
-    while not anim.finished and t < 12000:
-        t += 16
-        anim.update(t)
-    return anim
+    return sim.play_out(anim, max_ms=12000)
 
 
 # Quality and spray are drawn from the batter the game actually produces

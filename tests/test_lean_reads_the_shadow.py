@@ -20,21 +20,12 @@ from strikefactor.gameplay.hit_animation import (
     SECURE_RADIUS_PX,
     HitAnimation,
 )
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
+from tools import sim
 
 
 def _fly(seed=5):
     random.seed(seed)
-    return HitAnimation(_StubGame(), "IN_PLAY", lambda: None, quality=0.9,
+    return HitAnimation(sim.StubGame(), "IN_PLAY", lambda: None, quality=0.9,
                         batted_ball_type="FLY", spray_deg=0.0,
                         ev_mph=95.0, launch_deg=30.0)
 

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from strikefactor.data.pitch_database import SCHEMA_VERSION, PitchDB
+from tools import sim
 
 NEW_COLUMNS = ("batted_ball_type", "fielder_role", "play_margin_s")
 
@@ -85,32 +86,12 @@ def test_the_new_columns_round_trip(db_path):
 
 # ---- What the columns have to mean ----------------------------------------
 
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubSettings:
-    def get_difficulty_multipliers(self):
-        return {"out_probability_modifier": 1.0}
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
-        self.settings_manager = _StubSettings()
-
-
 def _play(shape, quality=0.8):
     from strikefactor.gameplay.hit_animation import HitAnimation
 
-    anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(out_probability_modifier=1.0), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=quality, batted_ball_type=shape)
-    t = 0
-    while not anim.finished and t < 25000:
-        t += 16
-        anim.update(t)
-    return anim
+    return sim.play_out(anim, max_ms=25000)
 
 
 def test_fielder_role_is_only_set_when_somebody_fielded_it():
@@ -120,7 +101,7 @@ def test_fielder_role_is_only_set_when_somebody_fielded_it():
     fielding aggregate must not count."""
     from strikefactor.gameplay.hit_animation import HitAnimation
 
-    fresh = HitAnimation(_StubGame(), outcome="IN_PLAY",
+    fresh = HitAnimation(sim.StubGame(out_probability_modifier=1.0), outcome="IN_PLAY",
                          on_complete=lambda: None, quality=0.8,
                          batted_ball_type="GROUNDER")
     assert fresh._primary_role is not None      # routing is already assigned
@@ -391,14 +372,10 @@ def test_each_race_lands_in_its_own_margin():
     from strikefactor.gameplay.hit_animation import HitAnimation
 
     def played(shape, launch, ev_mph, spray_deg):
-        anim = HitAnimation(_StubGame(), "IN_PLAY", lambda: None, quality=0.85,
+        anim = HitAnimation(sim.StubGame(out_probability_modifier=1.0), "IN_PLAY", lambda: None, quality=0.85,
                             batted_ball_type=shape, spray_deg=spray_deg,
                             ev_mph=ev_mph, launch_deg=launch)
-        t = 0
-        while not anim.finished and t < 25000:
-            t += 16
-            anim.update(t)
-        return anim
+        return sim.play_out(anim, max_ms=25000)
 
     base_races = 0
     for i in range(80):

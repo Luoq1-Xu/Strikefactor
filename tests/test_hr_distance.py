@@ -33,7 +33,6 @@ import math
 import random
 import statistics
 
-import conftest
 import pytest
 
 from strikefactor.engine import contact_audio
@@ -47,21 +46,9 @@ from strikefactor.gameplay.hit_animation import (
     HitAnimation,
     _screen_angle_of,
 )
+from tools import sim
 
 N = 400
-
-
-class _StubBatter:
-    def __init__(self, hand):
-        self._hand = hand
-
-    def get_handedness(self):
-        return self._hand
-
-
-class _StubGame:
-    def __init__(self, hand="R"):
-        self.batter = _StubBatter(hand)
 
 
 def _home_run(quality, hand="R", spray_deg=None, launch_deg=None, ev_mph=None):
@@ -75,7 +62,7 @@ def _home_run(quality, hand="R", spray_deg=None, launch_deg=None, ev_mph=None):
     if spray_deg is None:
         spray_deg = random.gauss(8.0, 20.0)
     return HitAnimation(
-        _StubGame(hand),
+        sim.StubGame(hand),
         outcome="HOME RUN",
         on_complete=lambda: None,
         quality=quality,
@@ -96,8 +83,8 @@ def _draw_home_runs(count, hand="R", seed=20260910):
     rng = random.Random(seed)
     out = []
     while len(out) < count:
-        quality, launch, _shape = conftest.realistic_contact(rng)
-        deg = conftest.realistic_spray(rng)
+        quality, launch, _shape = sim.realistic_contact(rng)
+        deg = sim.realistic_spray(rng)
         swing = "power" if len(out) % 2 else "contact"
         ev = contact_audio.exit_velocity_mph(quality, swing, rng=rng)
         field_rad = spray.field_angle_rad(deg, spray.spin_for(hand))
@@ -168,7 +155,7 @@ def test_spray_leans_to_the_pull_side():
 
     Measured on the bearings alone, at a sample size this property can actually
     be seen at, rather than off the `sample` fixture. The lean is genuinely
-    small — `conftest.SPRAY_MEAN_DEG` is +1.8 degrees against a spread of 22 —
+    small — `sim.SPRAY_MEAN_DEG` is +1.8 degrees against a spread of 22 —
     so at the few hundred animations the fixture can afford the standard error
     on the mean is about a degree and the sign of the difference is noise. This
     seed's first 400 come out at -1.6 degrees; its first 5,000 at +1.3.
@@ -179,8 +166,8 @@ def test_spray_leans_to_the_pull_side():
     rng = random.Random(4242)
     kept = []
     while len(kept) < 5000:
-        quality, launch, _shape = conftest.realistic_contact(rng)
-        deg = conftest.realistic_spray(rng)
+        quality, launch, _shape = sim.realistic_contact(rng)
+        deg = sim.realistic_spray(rng)
         ev = contact_audio.exit_velocity_mph(
             quality, "power" if len(kept) % 2 else "contact", rng=rng)
         if park.fence_verdict(

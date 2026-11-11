@@ -29,16 +29,7 @@ from strikefactor.gameplay.hit_animation import (
     ROLE_REACTION_BIAS_S,
     HitAnimation,
 )
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
+from tools import sim
 
 
 def _aim(monkeypatch, point):
@@ -47,7 +38,7 @@ def _aim(monkeypatch, point):
 
 def _make(shape="GROUNDER", quality=0.6):
     return HitAnimation(
-        _StubGame(),
+        sim.StubGame(),
         outcome="IN_PLAY",
         on_complete=lambda: None,
         quality=quality,

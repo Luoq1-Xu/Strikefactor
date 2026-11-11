@@ -30,6 +30,7 @@ from strikefactor.gameplay import spray
 from strikefactor.settings_manager import DIFFICULTY_MULTIPLIERS, DifficultyLevel
 from strikefactor.utils.pitch_physics import DEFAULT_CAMERA, PitchTrajectory
 from tools import calibrate_contact as harness
+from tools import sim
 
 HANDS = ("R", "L")
 
@@ -383,19 +384,6 @@ def test_a_harder_setting_sprays_more_contact_foul():
 
 # ---- End to end -------------------------------------------------------------
 
-class _StubBatter:
-    def __init__(self, hand):
-        self._hand = hand
-
-    def get_handedness(self):
-        return self._hand
-
-
-class _StubGame:
-    def __init__(self, hand):
-        self.batter = _StubBatter(hand)
-
-
 def _landing_field_deg(hand, spray_deg, outcome="IN_PLAY", shape="LINER"):
     """Where the animation actually puts the ball, as a real-field bearing.
 
@@ -406,7 +394,7 @@ def _landing_field_deg(hand, spray_deg, outcome="IN_PLAY", shape="LINER"):
     """
     from strikefactor.gameplay import hit_animation as ha
     random.seed(4)
-    anim = ha.HitAnimation(_StubGame(hand), outcome=outcome,
+    anim = ha.HitAnimation(sim.StubGame(hand), outcome=outcome,
                            on_complete=lambda: None, quality=0.85,
                            batted_ball_type=shape, spray_deg=spray_deg)
     dx_ft = (anim._hit_end[0] - ha.HOME[0]) / ha.FT_TO_PX_X
@@ -475,7 +463,7 @@ def test_a_ball_that_reaches_the_wall_keeps_its_direction(hand):
         angles = []
         for seed in range(12):
             random.seed(seed)
-            anim = ha.HitAnimation(_StubGame(hand), outcome="IN_PLAY",
+            anim = ha.HitAnimation(sim.StubGame(hand), outcome="IN_PLAY",
                                    on_complete=lambda: None, quality=0.95,
                                    batted_ball_type="FLY",
                                    spray_deg=spray_deg,
@@ -499,7 +487,7 @@ def test_a_foul_goes_out_on_the_side_it_was_pointed(hand):
     from strikefactor.gameplay import hit_animation as ha
     for spray_deg, expect_left in ((+70.0, hand == "R"), (-70.0, hand != "R")):
         random.seed(9)
-        anim = ha.HitAnimation(_StubGame(hand), outcome="FOUL",
+        anim = ha.HitAnimation(sim.StubGame(hand), outcome="FOUL",
                                on_complete=lambda: None, quality=0.5,
                                batted_ball_type=None, spray_deg=spray_deg)
         dx_ft = (anim._hit_end[0] - ha.HOME[0]) / ha.FT_TO_PX_X

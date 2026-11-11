@@ -24,20 +24,11 @@ import pytest
 from strikefactor.gameplay import ball_flight, park, spray
 from strikefactor.gameplay import hit_animation as ha
 from strikefactor.gameplay.hit_animation import HitAnimation
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
+from tools import sim
 
 
 def _make(outcome="IN_PLAY", shape=None, quality=0.85):
-    return HitAnimation(_StubGame(), outcome=outcome, on_complete=lambda: None,
+    return HitAnimation(sim.StubGame(), outcome=outcome, on_complete=lambda: None,
                         quality=quality, batted_ball_type=shape)
 
 
@@ -268,7 +259,7 @@ def _wall_ball(seed):
 
     random.seed(seed)
     spray_deg = -28.0 + (seed % 15) * 4.0
-    anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=1.0, batted_ball_type="FLY",
                         spray_deg=spray_deg,
                         launch_deg=_WALL_BALL_LAUNCH_DEG,
@@ -359,7 +350,7 @@ def test_where_it_strikes_the_face_is_where_the_verdict_had_it():
     lifts = []
     for frac in (0.2, 0.5, 0.8):
         ev = reaches + frac * (clears - reaches)
-        anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+        anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                             quality=1.0, batted_ball_type="FLY", spray_deg=spray_deg,
                             launch_deg=_WALL_BALL_LAUNCH_DEG, ev_mph=ev)
         assert park.fence_verdict(_WALL_BALL_LAUNCH_DEG, ev,
@@ -414,7 +405,7 @@ def test_a_ball_that_hops_into_the_fence_falls_down_it():
     That is the whole reason this artifact was visible on fly balls."""
     import conftest
     anim = conftest.uncaught(HitAnimation(
-        _StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+        sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
         quality=1.0, batted_ball_type="FLY", spray_deg=0.0,
         launch_deg=30.0, ev_mph=88.0))
     t = 0
@@ -474,7 +465,7 @@ def test_a_home_run_is_drawn_over_the_rim(launch_deg, spray_deg, extra_mph):
     no height left a few feet from its landing, able to pass through the
     face."""
     ev = _home_run_ev(spray_deg, launch_deg) + extra_mph
-    anim = HitAnimation(_StubGame(), outcome="HOME RUN", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(), outcome="HOME RUN", on_complete=lambda: None,
                         quality=1.0, batted_ball_type="FLY", spray_deg=spray_deg,
                         launch_deg=launch_deg, ev_mph=ev)
     for _t in _play(anim):

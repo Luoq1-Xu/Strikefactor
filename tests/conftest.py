@@ -54,27 +54,6 @@ def _seeded_rng(request):
     random.seed(zlib.crc32(request.node.nodeid.encode()))
 
 
-# ---- The batter the model actually faces ----------------------------------
-# Re-exported from `tools.sim`, which owns them, so that `conftest.<name>` goes
-# on working for the files that already import it that way. They moved out of
-# here because the calibration harness needs the same batter: a band asserted
-# in a test and a number quoted in docs/defense-strength.md can only mean the
-# same thing if one definition produced both. CLAUDE.md records that drifting
-# copies of exactly these numbers have caused four separate miscalibrations.
-QUALITY_QUANTILES = sim.QUALITY_QUANTILES
-QUALITY_BY_SHAPE = sim.QUALITY_BY_SHAPE
-LAUNCH_ANGLE_QUANTILES = sim.LAUNCH_ANGLE_QUANTILES
-SPRAY_MEAN_DEG = sim.SPRAY_MEAN_DEG
-SPRAY_SD_DEG = sim.SPRAY_SD_DEG
-BATTED_BALL_MIX = sim.BATTED_BALL_MIX
-
-realistic_quality = sim.realistic_quality
-realistic_spray = sim.realistic_spray
-realistic_batted_ball = sim.realistic_batted_ball
-realistic_launch_angle = sim.realistic_launch_angle
-realistic_contact = sim.realistic_contact
-
-
 # ---- Letting a ball reach the fence ---------------------------------------
 
 

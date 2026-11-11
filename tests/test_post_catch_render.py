@@ -14,21 +14,12 @@ import random
 import pytest
 
 from strikefactor.gameplay.hit_animation import FIRST_BASE_BAG_POS, HitAnimation
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
+from tools import sim
 
 
 def _anim(shape, launch_deg, ev_mph):
     random.seed(11)
-    anim = HitAnimation(_StubGame(), "IN_PLAY", lambda: None, quality=0.85,
+    anim = HitAnimation(sim.StubGame(), "IN_PLAY", lambda: None, quality=0.85,
                         batted_ball_type=shape, spray_deg=0.0,
                         ev_mph=ev_mph, launch_deg=launch_deg)
     anim.update(1000)

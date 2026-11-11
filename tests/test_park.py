@@ -18,16 +18,7 @@ import pytest
 from strikefactor.gameplay import ball_flight, park
 from strikefactor.gameplay import hit_animation as ha
 from strikefactor.gameplay.hit_animation import HOME, HitAnimation
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    batter = _StubBatter()
-
+from tools import sim
 
 # ---- The wall itself -------------------------------------------------------
 
@@ -148,7 +139,7 @@ def test_the_animation_lands_a_home_run_past_the_fence_the_verdict_cleared():
         for launch, ev in ((28.0, 110.0), (32.0, 108.0), (35.0, 112.0)):
             if park.fence_verdict(launch, ev, field_rad) != park.OUT_OF_PARK:
                 continue
-            anim = HitAnimation(_StubGame(), outcome="HOME RUN",
+            anim = HitAnimation(sim.StubGame(), outcome="HOME RUN",
                                 on_complete=lambda: None, quality=0.95,
                                 spray_deg=spray_deg, launch_deg=launch,
                                 ev_mph=ev)
@@ -172,7 +163,7 @@ def test_a_wall_ball_is_aimed_past_the_fence_and_stopped_by_it():
             lo = mid
         else:
             hi = mid
-    anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=0.9, batted_ball_type="FLY", spray_deg=0.0,
                         launch_deg=30.0, ev_mph=hi + 0.5)
     assert anim._is_wall_candidate

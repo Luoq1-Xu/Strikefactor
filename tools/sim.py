@@ -238,21 +238,36 @@ def realistic_batted_ball(rng):
 # ---- Enough game to build a HitAnimation ----------------------------------
 
 class StubBatter:
+    def __init__(self, handedness="R"):
+        self._handedness = handedness
+
     def get_handedness(self):
-        return "R"
+        return self._handedness
+
+
+class StubSettings:
+    """The one setting a `HitAnimation` reads off the game."""
+
+    def __init__(self, out_probability_modifier=1.0):
+        self._modifier = out_probability_modifier
+
+    def get_difficulty_multipliers(self):
+        return {"out_probability_modifier": self._modifier}
 
 
 class StubGame:
     """A `HitAnimation` reads exactly this much of the game.
 
-    Deliberately without a `settings_manager`: the right answer for a game
-    that has none is the neutral defense, which the `defense=` kwarg's default
-    already says. See `PitchSimulation._defense_profile`.
+    Without a `settings_manager` unless `out_probability_modifier` is given:
+    the right answer for a game that has none is the neutral defense, which
+    the `defense=` kwarg's default already says. See
+    `PitchSimulation._defense_profile`.
     """
 
-    def __init__(self, handedness="R"):
-        self.batter = StubBatter()
-        self.batter.get_handedness = lambda: handedness
+    def __init__(self, handedness="R", out_probability_modifier=None):
+        self.batter = StubBatter(handedness)
+        if out_probability_modifier is not None:
+            self.settings_manager = StubSettings(out_probability_modifier)
 
 
 def init_headless(size=(1280, 720)):
@@ -272,6 +287,15 @@ FRAME_MS = 16
 MAX_PLAY_MS = 30000  # full circuits and live relay/tag sequences can exceed 14 s
 
 
+def play_out(anim, step=FRAME_MS, max_ms=MAX_PLAY_MS):
+    """Step an animation frame by frame until it finishes; returns it."""
+    t = 0
+    while not anim.finished and t < max_ms:
+        t += step
+        anim.update(t)
+    return anim
+
+
 def ball_in_play(seed, quality, shape, spray_deg, profile, handedness="R",
                  launch_deg=None):
     """Run one batted ball to completion and hand back the finished animation.
@@ -283,16 +307,11 @@ def ball_in_play(seed, quality, shape, spray_deg, profile, handedness="R",
     """
     from strikefactor.gameplay.hit_animation import HitAnimation
     random.seed(seed)
-    anim = HitAnimation(StubGame(handedness), outcome="IN_PLAY",
-                        on_complete=lambda: None,
-                        quality=quality, batted_ball_type=shape,
-                        spray_deg=spray_deg, defense=profile,
-                        launch_deg=launch_deg)
-    t = 0
-    while not anim.finished and t < MAX_PLAY_MS:
-        t += FRAME_MS
-        anim.update(t)
-    return anim
+    return play_out(HitAnimation(StubGame(handedness), outcome="IN_PLAY",
+                                 on_complete=lambda: None,
+                                 quality=quality, batted_ball_type=shape,
+                                 spray_deg=spray_deg, defense=profile,
+                                 launch_deg=launch_deg))
 
 
 # ---- Sweeps, memoized and extending ---------------------------------------

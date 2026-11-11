@@ -25,19 +25,7 @@ from strikefactor.gameplay.hit_animation import (
     HitAnimation,
     _wall_r_at,
 )
-
-
-class _StubBatter:
-    def __init__(self, hand):
-        self._hand = hand
-
-    def get_handedness(self):
-        return self._hand
-
-
-class _StubGame:
-    def __init__(self, hand="R"):
-        self.batter = _StubBatter(hand)
+from tools import sim
 
 
 def _make(hand="R", timing=0.5, shape="LINER", quality=0.3, seed=7):
@@ -70,7 +58,7 @@ def _make(hand="R", timing=0.5, shape="LINER", quality=0.3, seed=7):
     random.seed(seed)
     bat_deg = -timing * 70.0
     return HitAnimation(
-        _StubGame(hand),
+        sim.StubGame(hand),
         outcome="FOUL",
         on_complete=lambda: None,
         quality=quality,
@@ -240,7 +228,7 @@ def test_no_foul_ever_shows_a_distance(timing, shape, quality):
 def test_actual_home_run_still_shows_a_distance():
     """The counterpart guard: suppressing fouls must not suppress home runs."""
     anim = HitAnimation(
-        _StubGame("R"),
+        sim.StubGame("R"),
         outcome="HOME RUN",
         on_complete=lambda: None,
         quality=0.95,
@@ -273,7 +261,7 @@ def test_a_ball_fouled_back_lands_on_the_bearing_it_left_on(hand, shape, bearing
     is kept is the bearing, which is what the swing replay draws beside it.
     """
     random.seed(3)
-    anim = HitAnimation(_StubGame(hand), outcome="FOUL",
+    anim = HitAnimation(sim.StubGame(hand), outcome="FOUL",
                         on_complete=lambda: None, quality=0.4,
                         batted_ball_type=shape, spray_deg=bearing)
     assert anim._hit_end[1] > HOME[1], "a ball fouled back should land behind the plate"

@@ -26,19 +26,10 @@ from strikefactor.gameplay.hit_animation import (
     PULL_UP_DRIFT_SPEED_FRAC,
     HitAnimation,
 )
+from tools import sim
 
 INFIELD = ("1B", "2B", "SS", "3B")
 UP_THE_MIDDLE = (0.0, 190.0)     # real feet: past the pitcher into shallow CF
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
 
 
 @pytest.fixture
@@ -49,7 +40,7 @@ def up_the_middle(monkeypatch):
 
 
 def _make(shape="GROUNDER", quality=0.75):
-    return HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    return HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=quality, batted_ball_type=shape)
 
 
