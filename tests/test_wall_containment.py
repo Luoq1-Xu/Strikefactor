@@ -75,12 +75,8 @@ def test_a_home_run_ball_is_gone_once_it_lands():
     fence for the several seconds the HR animation runs on for.
 
     Asked against the animation's *own* clock. `_play` yields the caller's
-    timestamps, and `update` zeroes `start_time` on the first of them, so
-    `t` runs one frame ahead of `_elapsed` — which put the last frame of
-    the flight, with the ball a pixel short of the fence and correctly
-    still drawn, inside the "landed" window. It passed only because
-    `_point_outside_wall` used to draw the boundary 8 px in front of the
-    fence and called that frame out of the park too.
+    timestamps, and `update` zeroes `start_time` on the first of them, so `t`
+    runs one frame ahead of `_elapsed`.
     """
     for _ in range(20):
         anim = _make("HOME RUN")
@@ -208,10 +204,6 @@ def _wall_ball_ev(spray_deg):
     fence is already well above it. A magic exit velocity would silently stop
     landing inside the window the first time the drag anchors moved; bisecting
     for one keeps the test about the geometry.
-
-    It used to be `quality=1.0`, which qualified every time against a scalar
-    `WALL_REACH_FT = 380`. Under the physics a max-quality fly carries ~440 ft
-    and is a *home run*, which is the point of the change.
     """
     field_rad = spray.field_angle_rad(spray_deg, 1.0)
 
@@ -362,14 +354,7 @@ def test_where_it_strikes_the_face_is_where_the_verdict_had_it():
 def test_the_ball_never_teleports_at_the_wall():
     """The visible artifact, measured directly: how far the drawn ball can
     move *downward* in a single frame, and how far it can move at all on
-    the frame it strikes the fence.
-
-    It used to drop the whole way from wherever the arc had it to the grass
-    in one frame — 19 to 31 px on the balls sampled — and it now falls down
-    the face under gravity. And it used to be pulled 8–11 px back toward
-    the camera on the impact frame, because the impact fired at the fence
-    and then moved the ball to the holding line in front of it; it fires on
-    that line now, so the impact frame's step is an ordinary frame's."""
+    the frame it strikes the fence."""
     worst_drop = worst_jump = 0.0
     for seed in range(40):
         anim = _wall_ball(seed)

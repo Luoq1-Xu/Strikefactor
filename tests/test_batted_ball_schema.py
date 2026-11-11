@@ -1,11 +1,4 @@
-"""The batted-ball columns (schema v7), and what makes them falsifiable.
-
-Before v7 the database could not tell a ground ball from a fly ball. Every
-aggregate that wanted "GB BABIP" or "how often is a fielded grounder beaten
-out" had to infer the type from `outcome`, which is circular — the outcome
-is what the fielding model produced, so checking the model against it only
-ever confirmed the model.
-"""
+"""The batted-ball columns (schema v7), and what makes them falsifiable."""
 
 import sqlite3
 import tempfile
@@ -36,8 +29,8 @@ def test_a_fresh_database_has_the_batted_ball_columns(db_path):
 
 
 def test_migrating_an_older_database_keeps_its_rows(db_path):
-    """The recipe in CLAUDE.md, exercised: an ALTER TABLE migration must
-    add the columns without touching what is already recorded."""
+    """An ALTER TABLE migration must add the columns without touching what is
+    already recorded."""
     conn = sqlite3.connect(db_path)
     conn.executescript(PitchDB.SCHEMA)
     for col in NEW_COLUMNS:

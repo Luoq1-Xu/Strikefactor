@@ -83,19 +83,6 @@ def test_the_fielder_it_was_hit_to_is_never_sent_to_cover(monkeypatch):
     """Standing on the ball must not be a reason to be free for the bag.
 
     Asserted **per frame**, against whoever is on the ball at that instant.
-
-    It used to compare the primary as it was at *setup* against every cover
-    assignment made over the whole play, and that is a different claim: both
-    roles are allowed to change, so the union over time catches a sequence
-    that is ordinary baseball. A ball that goes THROUGH the first baseman
-    (`defense.py`'s misplay model, newer than this test) hands the primary to
-    the second baseman, and the first baseman — no longer fielding anything —
-    correctly goes back to cover their own bag. That is right, and the old
-    form called it a bug on about 2.5% of ambient RNG states, which is a flake
-    that only ever surfaced when something reordered the suite.
-
-    The per-frame form is also the stronger one: it checks the invariant on
-    every frame of every play rather than once against a stale value.
     """
     for role in ("1B", "2B", "SS", "3B"):
         _aim(monkeypatch, FIELDER_HOMES[role])
@@ -309,18 +296,9 @@ def test_an_infielder_who_fields_a_grounder_always_makes_a_play_on_it():
     """The reported bug: GROUNDOUT appearing the instant the fielder reached
     the ball, with no throw and nobody covering first.
 
-    The throw sub-animation used to be scheduled *only* inside
-    `_trigger_in_flight_intercept`, so it existed only for a ball cut off in
-    the air. A grounder secured after it had already landed — the fielder
-    charging a slow roller and picking it up, which is the most ordinary
-    infield play there is — ran its race in `_resolve_extra_bases` and went
-    straight to the banner. Both paths schedule through
-    `_begin_infield_play` now.
-
-    Swept rather than aimed, because the population this missed is exactly
-    the one a single hand-placed ball is least likely to land in: a slow
-    roller dies short of every set position, so it is *never* intercepted in
-    flight. `quality` is swept low, where those live.
+    Swept over low quality rather than aimed. A slow roller dies short of every
+    set position, so it is never intercepted in flight, and that is the
+    population a single hand-placed ball is least likely to land in.
     """
     missed = []
     for i in range(60):

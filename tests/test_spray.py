@@ -98,9 +98,8 @@ def test_the_ball_turns_at_the_rate_a_bat_does(hand):
 
     A bat turns about a degree a millisecond through contact, and the ball
     leaves about 1.6 times as far round as the bat faces
-    (`bat_ball_collision`). This used to be 0.63 deg/ms of model multiplied by
-    a `TIMING_GAIN` of 2.4 to reach the same place. Measured as a rate over
-    the residual timing, on the barrel.
+    (`bat_ball_collision`). Measured as a rate over the residual timing, on
+    the barrel.
     """
     pts = []
     for ms in range(-12, 21, 2):
@@ -179,12 +178,8 @@ def test_a_right_hander_pulls_toward_left_field():
 
 @pytest.mark.parametrize("hand", HANDS)
 def test_the_ball_leaves_further_round_than_the_bat_faces(hand):
-    """What the retired gain was standing in for, through the real chain.
-
-    On a middle pitch struck on time the bat is a few degrees past square and
-    the ball leaves further round than that. Not the 49 degrees apart the two
-    used to be drawn at.
-    """
+    """On a middle pitch struck on time the bat is a few degrees past square,
+    and the ball leaves further round than that."""
     swing, got = harness.on_time_swing(hand, 0.0, 2.5)
     bat = spray.attack_direction_deg(swing.contact_axis, swing.spin)
     assert got.attack_deg == pytest.approx(bat, abs=0.2)
@@ -195,14 +190,10 @@ def test_the_ball_leaves_further_round_than_the_bat_faces(hand):
 def test_a_ball_the_hitter_has_to_reach_for_goes_the_other_way_and_fair(hand):
     """A pitch off the plate away, reached and struck on time.
 
-    The bat's bearing saturates smoothly out there (`bat_path.POSE_SPAN_DEG`)
-    instead of running on, so the ball goes to the opposite field and stays
-    inside the line with room for some timing error. Read through a straight
-    line this used to come out thirteen degrees foul: every ball the hitter
-    stretched for hooked past the same pole.
-
-    Asserted against `FOUL_LINE_DEG` rather than a literal, so it still asks
-    the right question if the park changes.
+    The bat's bearing saturates smoothly out there (`bat_path.POSE_SPAN_DEG`),
+    so the ball goes to the opposite field and stays inside the line with room
+    for some timing error. Asserted against `FOUL_LINE_DEG` rather than a
+    literal, so it still asks the right question if the park changes.
     """
     for x in (-0.9, -1.1, -1.3):
         got = on_time(hand, x)
@@ -407,13 +398,7 @@ def _landing_field_deg(hand, spray_deg, outcome="IN_PLAY", shape="LINER"):
                                            ("IN_PLAY", "GROUNDER"),
                                            ("HOME RUN", "FLY")])
 def test_the_ball_lands_where_the_bat_was_pointing(hand, outcome, shape):
-    """The whole chain, and the thing a player actually sees.
-
-    A ball in play, a home run and a ball off the wall used to reach their
-    directions by three unrelated routes — a uniform draw, a pitch-location
-    bias, and `random.choice((-1, 1))`. All three read the bat now, so all
-    three have to answer this.
-    """
+    """The whole chain, and the thing a player actually sees."""
     pulled = _landing_field_deg(hand, +30.0, outcome, shape)
     centre = _landing_field_deg(hand, 0.0, outcome, shape)
     oppo = _landing_field_deg(hand, -30.0, outcome, shape)

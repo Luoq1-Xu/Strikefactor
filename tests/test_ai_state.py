@@ -1,11 +1,4 @@
-"""The pitch-selection AI chooses from the game as it stands at the pitch.
-
-`current_state` used to be whatever the previous pitch left behind, and the
-first pitch of every game and half-inning inherited `reset_game_stats`'s
-placeholder: a right-handed batter at 0-0, no outs, bases empty. A left-hander,
-or a random scenario set up at 3-2 with the bases loaded, was pitched to as
-that placeholder, and the Q-update for the pitch was keyed on it too.
-"""
+"""The pitch-selection AI chooses from the game as it stands at the pitch."""
 
 from types import SimpleNamespace
 

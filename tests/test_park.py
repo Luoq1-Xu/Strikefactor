@@ -1,14 +1,8 @@
 """The fence, and the one question asked of it.
 
-Whether a ball left the park used to be a quality-indexed probability in
-`hit_outcome_manager` that could not see how far the ball was about to be
-flown, while `ball_flight` was separately computing exactly that. One batted
-ball, two models, and at the median they disagreed *systematically*: a line
-drive carrying 241 ft was given a 9.8% chance of clearing a fence no nearer
-than 360 ft, and a fly carrying 327 ft got 25.9%.
-
-`park.fence_verdict` is the replacement, and these are the properties that make
-it a single model rather than a third one.
+`park.fence_verdict` decides whether a ball left the park from the flight
+`ball_flight` computes for it, and these are the properties that make that one
+model rather than two that can disagree.
 """
 
 import math

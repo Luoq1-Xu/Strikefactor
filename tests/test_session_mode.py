@@ -1,11 +1,7 @@
 """The batter profile is loaded from, and saved to, the session's own bucket.
 
-The mode used to be inferred from `menu_state`, which names the *screen*: it is
-'sandbox_menu' while a Sandbox session is being set up and 'visualise' while the
-T view is open. So a Sandbox session loaded the Arcade profile, and escaping
-from the T view saved the Sandbox profile over the Arcade one. `Game` can't be
-constructed headlessly, so the real methods are bound to a stub that carries
-only what they touch.
+`Game` can't be constructed headlessly, so the real methods are bound to a stub
+that carries only what they touch.
 """
 
 from types import SimpleNamespace

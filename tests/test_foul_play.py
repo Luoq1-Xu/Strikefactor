@@ -1,12 +1,8 @@
 """Fouls that go somewhere: into the net, into the seats, or into a glove.
 
-A foul used to be a scripted flight — a random distance, a fixed time, and a
-clamp that pulled every ball fouled back onto the 40 px of apron the camera
-shows below home, where a catcher who had been sent to stop short of it
-watched it land. Now a foul flies its own flight, `park.foul_ground_verdict`
-says where that flight ends, and a foul fly that comes down where a fielder
-can reach it is live: caught, it is an out and the runners tag; dropped or
-untouched, it is a strike.
+A foul flies its own flight, `park.foul_ground_verdict` says where that flight
+ends, and a foul fly that comes down where a fielder can reach it is live:
+caught, it is an out and the runners tag; dropped or untouched, it is a strike.
 """
 
 import random

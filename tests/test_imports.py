@@ -44,12 +44,7 @@ def test_package_has_expected_subpackages():
 
 
 def test_no_import_time_model_load(monkeypatch):
-    """Importing gameplay modules must not read the umpire pickle from disk.
-
-    The model used to be unpickled at module scope, so importing anything under
-    gameplay required both the .pkl file and scikit-learn. Keeping it lazy is
-    what lets these tests run at all.
-    """
+    """Importing gameplay modules must not read the umpire pickle from disk."""
     import builtins
 
     real_open = builtins.open

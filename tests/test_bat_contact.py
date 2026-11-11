@@ -1,16 +1,9 @@
 """The sweep of the bat against the ball.
 
-This is the module that made contact *emergent*. Before it the engine asked
-two unrelated questions — a timing gate against the ball reaching the plate,
-and, only if that passed, a 120 x 50 px rectangle tested against the ball's
-screen position for one frame — and neither had a depth axis. Contact depth
-could not be an output of that arrangement, which is why the replay's bat had
-to be modelled backwards from the pitch to obtain one.
-
-What is guarded here is mostly that: that depth, sweet-spot fraction and
-quality are all consequences of one geometric question, that they move the way
-real contact moves, and that the difficulty settings still reach every part of
-the verdict they used to reach.
+Contact is emergent: depth, sweet-spot fraction and quality are all
+consequences of one geometric question. What is guarded here is that they move
+the way real contact moves, and that the difficulty settings reach every part
+of the verdict.
 """
 
 import math
@@ -487,22 +480,11 @@ def test_the_charge_is_never_narrower_than_the_budget_it_charges_for():
 
 
 def test_an_easier_difficulty_never_charges_a_full_budget_swing_more():
-    """The inversion this fixes, measured the way a player meets it.
+    """A swing that spends its whole timing allowance must never be capped at
+    a lower quality on an easier setting than on a harder one.
 
-    A swing that spends its whole timing allowance is the *common* case at the
-    easy end — about 45% of AMATEUR contacts sat at full saturation — and
-    before the fix it was charged against a width narrower than the allowance
-    itself. The result ran backwards down the ladder: a full-budget swing was
-    capped at quality 0.531 at ROOKIE against 0.956 at HALL OF FAME, and after
-    the foul threshold moved with it that left ROOKIE **1.72 in** of vertical
-    aim room against 2.06 at AMATEUR and 2.13 at ALL STAR. The easiest setting
-    was the strictest one on the ladder for a mistimed swing, which is the
-    mechanism behind "even on rookie it is all foul balls" — difficulty was
-    converting whiffs into fouls rather than into balls in play.
-
-    Ordered rather than pinned to values: what must never come back is the
-    *inversion*, and any future recalibration of the charge is free to move
-    the numbers.
+    Ordered rather than pinned to values, so a recalibration of the charge is
+    free to move the numbers.
     """
     tr = pitch()
     ref = squared_up(tr)
@@ -618,12 +600,6 @@ def test_contact_is_reported_in_feet_and_seconds():
 # The pre-build aim assist pulls a difficulty-scaled fraction of the player's
 # own aim error out before the swing is built. It is tested separately from the
 # bounded rigid correction applied to a near miss during contact resolution.
-#
-# It exists because contact was measurably out of reach. Recorded play on the
-# build before it — 222 swings at AMATEUR — whiffed 79% of the time against
-# MLB's 24%, and the cause was a vertical cliff: the old margin at 1.0 was
-# 0.0, so the player had to place a mouse cursor inside the real 2.75 in a bat
-# and a ball are between them.
 
 # The ladder in `settings_manager.get_difficulty_multipliers`, restated so this
 # module can be tested without a settings file — same contract as `DIFFICULTIES`
@@ -737,15 +713,8 @@ def test_no_assist_is_the_default_everywhere():
 # ---- The vertical cliff -----------------------------------------------------
 
 def test_amateur_has_real_vertical_tolerance():
-    """The regression pin for what made contact unreachable.
-
-    The old margin was `(zone_size_mult - 1.0) * K`, which is exactly 0.0 at
-    AMATEUR and *negative* above it — so the default difficulty gave the bat no
-    tolerance beyond its own surface, and asked the player to place a mouse
-    cursor inside the 2.75 in a bat and a ball are between them. That is 22 px
-    on a moving target, and it read as a cliff: dead-on scored 1.00, three
-    inches high fouled, four inches high missed the ball outright.
-    """
+    """The default difficulty gives the bat tolerance beyond its own surface:
+    a swing a few inches off the ball vertically still touches it."""
     tr = pitch()
     for inches, floor in ((2.0, 0.55), (3.0, 0.30)):
         swing = bp.swing(bc.aim_at_pitch(aim_off_by(tr, inches), tr, "R"), "R")
@@ -824,15 +793,10 @@ class _FixedDifficulty:
 def test_the_no_settings_fallback_is_the_real_amateur_row():
     """`HitOutcomeManager` without a `SettingsManager` must still answer.
 
-    `settings_manager=None` is the *default* in the constructor signature, so
-    the fallback is a supported configuration, not a corner. It used to be a
-    dict literal restating the AMATEUR row, and a restatement drifts: when
-    `aim_assist` was added to the real table nobody added it here, so
-    `resolve_aim` raised `KeyError: 'aim_assist'` on the first swing any such
-    manager resolved.
-
-    Pinning the whole key set rather than that one key is the point — the next
-    multiplier added would reopen the same hole, and this fails on it.
+    `settings_manager=None` is the default in the constructor signature, so the
+    fallback is a supported configuration. The whole key set is pinned rather
+    than one key: the next multiplier added to the real table has to reach the
+    fallback too.
     """
     from strikefactor.gameplay.hit_outcome_manager import HitOutcomeManager
     from strikefactor.settings_manager import DIFFICULTY_MULTIPLIERS, DifficultyLevel

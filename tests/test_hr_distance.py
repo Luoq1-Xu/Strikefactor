@@ -1,23 +1,7 @@
 """Home-run distance and spray guards.
 
-These numbers used to run 392-476 ft with a mean of 423 — every home run a
-no-doubter — because the landing angle was clamped to 50-130 degrees of
-screen angle, well inside the foul lines at ~30.7/149.3, so the corners
-(where the wall is nearest) were unreachable. Carry was also specified in
-pixels, which buys 17% more feet at centre field than down the line.
-
-**A home run is not rolled any more**, and that changes what this file can
-usefully assert. `park.fence_verdict` decides it — is this flight higher than
-the fence when it reaches the fence's own distance — and the landing is the
-carry `ball_flight` gives the same launch angle and exit velocity. So the
-distance distribution is no longer a thing to tune; it is a *consequence*, and
-these bounds measure it rather than pin the roll that used to produce it.
-
 The sample is built the way the game builds one: contacts drawn from the shared
-batter, kept only when the fence clears them. It used to sweep contact quality
-from 0.5 to 1.0 and assert HOME RUN directly, which was all that was available
-while the outcome came out of a quality-indexed table — and over half of that
-population was contact that could not have left any park.
+batter, kept only when the fence clears them.
 
 **The park is deep, and it shows up here.** `park.wall_distance_ft` runs 360 ft
 down the lines to 400 to centre, against an MLB norm of 325-335 down the line,
@@ -54,10 +38,8 @@ N = 400
 def _home_run(quality, hand="R", spray_deg=None, launch_deg=None, ev_mph=None):
     """One home run, built the way `PitchSimulation` builds one.
 
-    `launch_deg` and `ev_mph` are this ball's flight; the animation takes both
-    rather than deriving them, because each is drawn once upstream. Omitting
-    them falls back to the shape's band centre and a quality-derived exit
-    velocity, which is what a caller predating the carried flight meant.
+    `launch_deg` and `ev_mph` are this ball's flight. Omitting them falls back
+    to the shape's band centre and a quality-derived exit velocity.
     """
     if spray_deg is None:
         spray_deg = random.gauss(8.0, 20.0)
@@ -188,18 +170,7 @@ def test_landing_angles_stay_inside_the_foul_poles(sample):
 
 
 def test_the_home_run_flies_the_bearing_the_bat_gave_it():
-    """No jitter, no rejection sampling — the swing already decided this.
-
-    `_sample_hr_angle` used to scatter the landing 7 degrees around the swing's
-    own bearing, rejection-sampled against the poles. It was the last place in
-    the animation that re-drew a direction the bat had given, and it had to go
-    once the fence decided home runs: the park is 40 ft deeper to centre than
-    down the line, so a bearing jittered inward could put a ball the fence
-    verdict had certified as gone back in front of the fence.
-
-    Replaces `test_angle_sampling_does_not_pile_up_on_the_boundary`, whose
-    subject no longer exists.
-    """
+    """No jitter, no rejection sampling — the swing already decided this."""
     for deg in (-38.0, -20.0, -5.0, 0.0, 5.0, 20.0, 38.0):
         anim = _home_run(0.95, spray_deg=deg, launch_deg=30.0, ev_mph=108.0)
         landed = math.atan2(HOME[1] - anim._hit_end[1],

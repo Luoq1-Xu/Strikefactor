@@ -1,10 +1,5 @@
 """The official scorer: earned runs, whose run it is, RBI and sacrifice flies.
 
-Every run used to be charged as earned, to whoever was on the mound when it
-scored, and credited to the batter as a run batted in. So a two-out error
-followed by a home run cost the pitcher two earned runs, a reliever wore the
-runners he inherited, and a run an error let in was an RBI.
-
 `helpers.ScoreKeeper` now rules on each run the way Rule 9.16 does: it rebuilds
 the half-inning as it would have gone with errorless fielding, and a run is
 earned when that inning scores it too. The cases below named for a rule are the

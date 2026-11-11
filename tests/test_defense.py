@@ -1,10 +1,8 @@
 """The defense-strength profiles, and the identity that makes wiring them safe.
 
 The load-bearing test here is `test_the_league_profile_is_the_existing_game`.
-Every other level is a design choice that can be retuned; LEAGUE is a *claim*
--- that plugging this module in changes nothing at the default -- and it is
-what lets the integration phase be verified by "no rate moved" rather than by
-re-measuring every MLB-calibrated band in the suite.
+Every other level is a design choice; LEAGUE is a *claim* -- that plugging this
+module in changes nothing at the default.
 """
 
 import contextlib
@@ -196,15 +194,9 @@ def test_charging_stops_mattering_once_the_ball_is_scorched():
 def test_misplay_probability_is_bounded():
     """Even the worst play on the worst defense is mostly made.
 
-    `MISPLAY_P_MAX` is a rail, not a working limit. The worst play available
-    -- 500 ft of ranging, 130 mph, charging -- modulates SANDLOT's base to
-    0.25, under the 0.35 cap. That holds with the hop gain at 3.0 only
-    because the charge penalty fades out as the hop comes in (2026-09-28);
-    compounded in full, the same play came to 0.35 and sat on the rail.
-    The invariant that matters is
-    the bound, so that is what is asserted of the real levels; the cap itself
-    is still exercised, on a profile hot enough to reach it, rather than being
-    asserted somewhere it can no longer fire.
+    `MISPLAY_P_MAX` is a rail, not a working limit. The bound is what is
+    asserted of the real levels; the cap itself is exercised on a profile hot
+    enough to reach it.
     """
     worst = d.profile_for(d.DefenseLevel.SANDLOT)
     p = d.misplay_prob(worst, ranging_ft=500.0, ev_mph=130.0, is_charging=True)

@@ -1,13 +1,5 @@
 """One clock per play.
 
-The animation used to run two. Ball flight came from
-`HIT_BASE_DURATION_MS * (1.2 - 0.4 * quality)` — about 3.3 s to cover
-140 ft, an implied 29 mph for a ball struck at 90 — while fielders moved at
-a correct MLB sprint speed against that stretched window, so they covered
-two to three times the ground they ever could. `INFIELD_LOW_BALL_RANGE_PX`,
-`INFIELD_CHASE_RANGE_PX` and `FIRST_BASE_GROUNDER_RANGE_PX` all existed to
-claw that back by hand, and all three are gone.
-
 Everything physical is now specified in real feet and real seconds and
 crosses to the animated clock through exactly two methods. These guard that
 boundary — the discipline is only worth having if a violation is caught.
@@ -336,12 +328,9 @@ def test_the_landing_range_is_a_range_and_not_an_inverted_pair(shape):
     clamp was needed it inverted into its own opposite and put the ball
     outside the range on the far side.
 
-    Measured over the real quality distribution before the fix: 62% of
-    POP_UPs cleared their 160 ft cap and landed as far as 272 ft — a pop-up
-    in the outfield — with 8.9% of FLYs past 365 ft (out to 416) and 4.3% of
-    LINERs short of their 130 ft floor. Sweeping quality edge to edge here
-    rather than sampling it, because this is a statement about the bound
-    holding everywhere, not about how often it is reached.
+    Quality is swept edge to edge rather than sampled, because this is a
+    statement about the bound holding everywhere, not about how often it is
+    reached.
     """
     dist_min, dist_max = ha.IN_PLAY_LANDING_FT[shape]
     seen = []

@@ -1,11 +1,9 @@
 """The contact harness, and the batter it says the game produces.
 
-`tools/calibrate_contact.py` is the instrument every quantile anchor in
-`tools/sim.py` and `contact_audio.EV_CALIBRATION` is read off. It was written
-because its predecessor was never committed, so none of those anchors could be
-re-derived. Two things are guarded here: that the instrument is one (the same
-arguments always give the same swings, however they are run), and that what it
-reads is still what the anchors were taken from.
+`tools/calibrate_contact.py` is the instrument the quantile anchors in
+`tools/sim.py` and `contact_audio.EV_CALIBRATION` are read off. What is guarded
+here is that the instrument is one: the same arguments always give the same
+swings, however they are run.
 """
 
 import functools

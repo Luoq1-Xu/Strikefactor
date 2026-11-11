@@ -1,17 +1,12 @@
 """What gets recorded about a pitch after its row is written.
 
-The pitch's DB row is written 0.7 s after the call, while the 1.8 s ABS
-challenge window is still open, and the challenge key is only read once the
-pitch loop has returned. So a verdict can only ever arrive *after* the row
-exists. It used to be read at write time, off flags nothing could have set yet:
-every one of 3,916 recorded rows said "not challenged", and an overturned call
-left the umpire's call in `outcome` and a walk or strikeout it had reversed
-still closing its at-bat. The verdict now amends the row, and the at-bat with
+The row is written while the ABS challenge window is still open, so a verdict
+can only arrive after the row exists: it amends the row, and the at-bat with
 it, in one transaction.
 
-Rolling the game back for an overturn had the same ordering problem in memory:
-the snapshot is taken at the call, so restoring it also undid what the
-finished pitch had recorded about itself — its place in the pitch history, the
+Rolling the game back for an overturn has the same ordering problem in memory.
+The snapshot is taken at the call, so restoring it must not undo what the
+finished pitch recorded about itself: its place in the pitch history, the
 pitch count, and the AI's state.
 """
 

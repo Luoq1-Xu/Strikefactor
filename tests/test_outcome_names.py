@@ -117,12 +117,7 @@ def test_gameday_history_normalizes_legacy_play_results():
 
 
 def test_the_v5_migration_rewrites_the_legacy_spelling(tmp_path):
-    """A database written before v5 has its POP_UP outcomes renamed on open.
-
-    This used to be asserted against the player's own database, which made it
-    a test of one machine's data: on a fresh checkout there is no database, so
-    `sqlite3.connect` created an empty one and the query failed.
-    """
+    """A database written before v5 has its POP_UP outcomes renamed on open."""
     from strikefactor.data.pitch_database import PitchDB
 
     path = str(tmp_path / "v4.db")
@@ -238,14 +233,9 @@ def test_the_pitch_selection_ai_is_not_punished_for_its_defense():
 
 # ---- One vocabulary, four consumers ---------------------------------------
 #
-# These pin the composition rather than the contents. Every set above used to
-# be enumerated by hand in its own module, in its own spelling, and the three
-# failure modes were all silent — an outcome missing from `TERMINAL_OUTCOMES`
-# never closes the at-bat, one missing from `_OUT_RESULTS` vanishes from the
-# AVG denominator, one missing from `is_out` is credited as a hit. What makes
-# a fifth outcome cheap is that it joins one group in `strikefactor.outcomes`
-# and every derived set follows; what these tests guard is that the sets are
-# still *derived*.
+# These pin the composition rather than the contents. A new outcome joins one
+# group in `strikefactor.outcomes` and every derived set follows; what these
+# tests guard is that the sets are still *derived*.
 
 def test_every_consumer_composes_the_shared_vocabulary():
     from strikefactor.data.pitch_database import PitchDataExtractor

@@ -31,29 +31,11 @@ from tools import sim
 def _make(hand="R", timing=0.5, shape="LINER", quality=0.3, seed=7):
     """A foul, mistimed by `timing` in [-1, 1] — negative early, positive late.
 
-    `timing` used to be `foul_timing_norm`, which the animation read directly
-    and turned into a side of the field. The animation reads a *bearing* now
-    (`spray_deg`), so this converts: an early swing turns the bat further
-    round and hooks the ball toward the pull-side pole, a late one leaves it
-    open and slices it the other way. Same physical claim the old constant
-    encoded, one model earlier — see `spray`.
-
-    **It goes through `spray.foul_departure_deg` on the way**, which is the
-    seam this file now guards. The bat's bearing is not where a foul ends up:
-    a tipped ball keeps a perfectly fair-looking bearing and still deflects
-    into foul ground, so the engine resolves the deflection at the handoff
-    (`PitchSimulation._compute_foul_contact_metrics`) and hands the animation
-    a bearing that is already foul. This helper does exactly what the engine
-    does — building the animation on the raw bat bearing instead would test a
-    call the game never makes, and the assertions below would be asking the
-    animation to invent a direction again.
-
-    `shape` is the foul's trajectory shape, stated. The engine classifies it
-    at contact from the ball's launch angle and hands it over; the animation
-    used to work one out from a vertical offset with its own draw of a
-    jitter, which left this file dependent on whatever had consumed the
-    global RNG before it. The seed that pinned that is kept for what the
-    animation does still draw (fielder reactions and sway).
+    The animation reads a bearing, so `timing` is converted to one: an early
+    swing hooks the ball toward the pull-side pole, a late one slices it the
+    other way. It goes through `spray.foul_departure_deg`, as the engine does
+    at the handoff, so the animation is handed a bearing that is already foul.
+    The seed pins what the animation still draws: fielder reactions and sway.
     """
     random.seed(seed)
     bat_deg = -timing * 70.0
@@ -252,14 +234,7 @@ def test_settings_default_enables_foul_animation():
 @pytest.mark.parametrize("bearing", [100.0, 150.0, 178.0, -120.0, -164.0])
 def test_a_ball_fouled_back_lands_on_the_bearing_it_left_on(hand, shape, bearing):
     """Most fouls leave behind the plate, because a ball the bat only tipped
-    carries on back, and the camera shows about 45 ft of ground there.
-
-    That used to be solved by bringing the landing in onto the 40 px of apron,
-    which put every ball fouled back in the same spot by the catcher. It is
-    not brought in now: it flies its own distance, and the net — which is the
-    bottom edge of the screen — or the seats behind it are where it ends. What
-    is kept is the bearing, which is what the swing replay draws beside it.
-    """
+    carries on back, and the camera shows about 45 ft of ground there."""
     random.seed(3)
     anim = HitAnimation(sim.StubGame(hand), outcome="FOUL",
                         on_complete=lambda: None, quality=0.4,

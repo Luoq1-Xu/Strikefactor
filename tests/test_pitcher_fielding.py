@@ -84,15 +84,7 @@ def test_fly_balls_never_roll_for_clean_fielding(up_the_middle):
 
 @pytest.mark.parametrize("shape", ["GROUNDER", "LINER", "FLY", "POP_UP"])
 def test_middle_infielders_carry_no_range_cap_at_all(up_the_middle, shape):
-    """The shape-dependent infield cap is gone on every shape, not relaxed.
-
-    It existed because a correct MLB sprint spent against the animation's
-    stretched flight time covered two to three times the honest ground, and
-    the cap clawed that back by hand. Flight time is physical now, so the
-    correction has nothing left to correct — and leaving it in would double-
-    count. The bound that replaced it is time, enforced in
-    `tests/test_fielder_pursuit.py`.
-    """
+    """The shape-dependent infield cap is gone on every shape, not relaxed."""
     up_the_middle(200)
     anim = _make(shape, 0.9)
     assert anim._max_intercept_dist(anim.fielders["2B"]) == float("inf")
@@ -101,12 +93,7 @@ def test_middle_infielders_carry_no_range_cap_at_all(up_the_middle, shape):
 def test_middle_infielders_cannot_reach_a_ball_over_the_bag(up_the_middle):
     """Their homes sit ~50 ft off the centre line, and a hard ball up the
     middle is at the bag well before a fielder can cover that — which is
-    what makes it a hit once the pitcher lets it through.
-
-    Stated as time rather than as a clamp: the cap that used to enforce
-    this geometrically is gone, so what has to hold is that the sprint
-    genuinely does not get there.
-    """
+    what makes it a hit once the pitcher lets it through."""
     up_the_middle(180)
     anim = _make("LINER", 0.9)
     for role in ("2B", "SS"):

@@ -2,11 +2,9 @@
 
 `_render_post_fielding` owns the ball for two different sub-animations: the
 catch hold for a ball taken out of the air, and the throw (or carry) to first
-for a grounder an infielder came up with. It used to tell them apart by the
-outcome's *name* — `classified_outcome == "FLYOUT"` — so a LINEOUT or a POP UP
-fell into the throw-to-first code, and was drawn correctly only because no
-throw had been scheduled for it. The throw exists exactly when
-`_begin_infield_play` ran, so that is what the renderer asks now.
+for a grounder an infielder came up with. The throw exists exactly when
+`_begin_infield_play` ran, so that is what the renderer asks, not the
+outcome's name.
 """
 
 import random

@@ -1,10 +1,4 @@
-"""A pitch in the air must still answer the window.
-
-The ball-flight phase drains the event queue to catch the swing key, and it
-used to drain *everything*: a QUIT, a resize or F11 pressed while the ball was
-in the air was consumed and dropped, so closing the window mid-pitch did
-nothing. Both blocking loops now share `PitchSimulation._handle_window_event`.
-"""
+"""A pitch in the air must still answer the window."""
 
 from types import SimpleNamespace
 

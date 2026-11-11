@@ -1,14 +1,8 @@
-"""Fielding a ground ball is no longer the same thing as recording an out.
+"""Fielding a ground ball is not the same thing as recording an out.
 
-Reaching the ball used to *be* the verdict — a fielder's body within 12 px
-of it and the batter was out, with the throw to first played afterwards as
-decoration that could not change the call. So there was no runner, no throw
-distance, no bang-bang play, and the softest contact was converted most
-reliably of all: dawdling to the fielder gave them more time to get there.
-
-These guard the race that replaced it. `infield_timing` is unit-tested on
-its own; what is checked here is that the animation actually consults it
-and that the resulting distribution looks like baseball.
+The throw to first is a race against the runner. `infield_timing` is
+unit-tested on its own; what is checked here is that the animation actually
+consults it.
 """
 
 import collections
