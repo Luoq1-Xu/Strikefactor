@@ -260,6 +260,7 @@ def test_middle_infielders_still_outrun_their_own_glove(up_the_middle):
         "no middle infielder left their position — the chase is not engaging")
 
 
+@pytest.mark.slow
 def test_a_fielder_never_catches_a_ball_beyond_their_reach(up_the_middle):
     """The load-bearing half. Once legs and glove came apart, only this stops
     a fielder converting every ball they run down."""

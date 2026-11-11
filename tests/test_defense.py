@@ -545,6 +545,7 @@ def _babip(plays):
     return (hits - hr) / max(1, n - hr)
 
 
+@pytest.mark.slow
 def test_the_neutral_profile_changes_nothing_at_all():
     """LEAGUE restates the module constants, so passing it has to resolve every
     play to the same outcome and the same margin as passing no defense at all.
@@ -558,6 +559,7 @@ def test_the_neutral_profile_changes_nothing_at_all():
     assert fingerprint(None) == fingerprint("league")
 
 
+@pytest.mark.slow
 def test_a_better_defense_converts_more_balls_in_play():
     """The ladder has to be worth having, end to end. Only the two ends are
     swept: every profile field is monotone between them."""
@@ -565,6 +567,7 @@ def test_a_better_defense_converts_more_balls_in_play():
     assert worst > best, f"sandlot {worst:.3f} vs gold glove {best:.3f}"
 
 
+@pytest.mark.slow
 def test_a_worse_defense_is_likelier_to_misplay_the_balls_it_reaches():
     """Read off `_misplay_p`, the probability each roll was against, rather
     than off the errors that happened to fall in a sample this size."""
@@ -579,6 +582,7 @@ def test_a_worse_defense_is_likelier_to_misplay_the_balls_it_reaches():
 
 # ---- The misplay model in the animation ----------------------------------
 
+@pytest.mark.slow
 @pytest.mark.parametrize("kind", _MISPLAYS)
 def test_a_misplay_is_rolled_once_and_latched(kind):
     """A coin flipped every frame would let a fielder who muffed it snare the
@@ -590,6 +594,7 @@ def test_a_misplay_is_rolled_once_and_latched(kind):
         assert anim._misplay_role is not None
 
 
+@pytest.mark.slow
 def test_a_harder_hit_grounder_is_harder_to_handle_on_the_plays_reached():
     """Exit velocity has to survive the mix of plays fielders actually get to.
 
@@ -606,6 +611,7 @@ def test_a_harder_hit_grounder_is_harder_to_handle_on_the_plays_reached():
     assert hard_p > 1.4 * soft_p, f"hard {hard_p:.4f} vs soft {soft_p:.4f}"
 
 
+@pytest.mark.slow
 def test_a_ball_through_a_fielder_usually_reaches_the_outfield():
     """Reaching the ball stopped meaning fielding it.
 
@@ -620,6 +626,7 @@ def test_a_ball_through_a_fielder_usually_reaches_the_outfield():
     assert outs / len(through) < 0.20, f"{outs}/{len(through)} through-balls were outs"
 
 
+@pytest.mark.slow
 def test_a_beaten_fielder_mostly_does_not_get_the_ball_back():
     """The pool filter stops them re-intercepting on the very next frame,
     standing where the ball just was. Chasing down their own miss is allowed,
@@ -631,6 +638,7 @@ def test_a_beaten_fielder_mostly_does_not_get_the_ball_back():
     assert recovered / len(through) < 0.45, f"{recovered}/{len(through)}"
 
 
+@pytest.mark.slow
 def test_a_through_ball_keeps_the_pace_it_had():
     """The ball has to carry past the fielder. Scaling the nominal landing
     speed instead of the ball's live speed once left it dead 16 ft on."""
@@ -644,6 +652,7 @@ def test_a_through_ball_keeps_the_pace_it_had():
     assert median > 25.0, f"median {median:.1f} ft"
 
 
+@pytest.mark.slow
 def test_a_muffed_catch_is_always_charged_as_an_error():
     """The counterfactual is unambiguous: the fielder was going to catch it,
     so the clean play was a certain out."""
@@ -654,6 +663,7 @@ def test_a_muffed_catch_is_always_charged_as_an_error():
         assert anim.classified_outcome == "REACHED ON ERROR"
 
 
+@pytest.mark.slow
 def test_the_picture_and_the_record_cannot_disagree():
     """An ERROR banner over a fielder holding the ball is the failure this
     design is shaped to prevent. The label comes from the same branch as the
@@ -667,6 +677,7 @@ def test_the_picture_and_the_record_cannot_disagree():
             assert anim.classified_outcome != "REACHED ON ERROR"
 
 
+@pytest.mark.slow
 def test_a_bobble_lands_on_the_release_clock():
     """It has to, or `defense_s == ball + release + throw` stops holding, and
     glove contact to release is exactly what a bobble delays."""
@@ -681,6 +692,7 @@ def test_a_bobble_lands_on_the_release_clock():
         assert t.p_out_clean >= t.p_out
 
 
+@pytest.mark.slow
 def test_a_clean_play_has_an_empty_error_window():
     """With no misplay, `roll_verdict` must be exactly a draw against `p_out`:
     the error window is [p_out, p_out_clean) and has to be empty."""
@@ -698,6 +710,7 @@ def test_a_clean_play_has_an_empty_error_window():
 # The "!" over a fielder is the one thing on screen that reports `is_error` at
 # the moment it is charged, rather than in the banner several seconds later.
 
+@pytest.mark.slow
 @pytest.mark.parametrize("kind", _MISPLAYS)
 def test_every_error_marks_the_fielder_who_made_it(kind):
     """`_charge_error` is the single place `is_error` is set, which makes the
@@ -717,6 +730,7 @@ def test_every_error_marks_the_fielder_who_made_it(kind):
         assert anim._error_role in anim.fielders
 
 
+@pytest.mark.slow
 def test_every_error_names_the_out_it_cost():
     """The official scorer rebuilds the inning from the out an error should
     have been (`ScoreKeeper.update_hit_event`), so every error has to say
@@ -737,6 +751,7 @@ def test_every_error_names_the_out_it_cost():
             assert (anim.error_out == "FLYOUT") == (anim.shape == "FLY")
 
 
+@pytest.mark.slow
 def test_a_clean_play_never_marks_anyone():
     """The mark cannot appear over a fielder who handled the ball."""
     for anim in _every_play():
@@ -747,6 +762,7 @@ def test_a_clean_play_never_marks_anyone():
         assert anim._error_mark_alpha() == 0.0
 
 
+@pytest.mark.slow
 def test_the_mark_is_brief_and_never_early():
     """It holds, fades, and is gone, and shows nothing before the misplay.
 
@@ -775,6 +791,7 @@ def test_the_mark_is_brief_and_never_early():
     assert ha.ERROR_MARK_HOLD_S + ha.ERROR_MARK_FADE_S < 2.5
 
 
+@pytest.mark.slow
 def test_the_mark_actually_paints_over_the_fielders_head():
     """The alpha ramp is only half of it: the glyph has to land above the
     body, in the amber "reached, but not earned" wears everywhere else, and

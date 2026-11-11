@@ -343,6 +343,7 @@ def test_an_infielder_who_fields_a_grounder_always_makes_a_play_on_it():
         f"carry: {missed[:5]}")
 
 
+@pytest.mark.slow
 def test_the_throw_is_drawn_on_a_ball_picked_up_off_the_ground():
     """The specific path that had none — asserted directly, so a regression
     cannot hide behind the in-flight intercepts in the sweep above."""
@@ -359,6 +360,7 @@ def test_the_throw_is_drawn_on_a_ball_picked_up_off_the_ground():
     assert anim._post_fielding, "the post-fielding sub-animation never started"
 
 
+@pytest.mark.slow
 def test_the_runner_beating_the_throw_still_shows_the_throw():
     """A SINGLE off an infield grounder is a race the runner won, not a ball
     nobody played. `_resolve_ground_ball` says so in as many words — "the
@@ -372,6 +374,7 @@ def test_the_runner_beating_the_throw_still_shows_the_throw():
     assert seen, "no infield singles in the sweep — widen it"
 
 
+@pytest.mark.slow
 def test_first_base_is_still_covered_when_the_ball_was_picked_up():
     """Standing the defense down before resolving the play sent the cover man
     home, so the throw arced to an empty bag. Order of operations."""

@@ -17,6 +17,9 @@ from strikefactor.settings_manager import DifficultyLevel
 from tools import calibrate_contact as harness
 from tools import sim
 
+# Every test here plays out a few hundred balls or swings.
+pytestmark = pytest.mark.slow
+
 # One run, many assertions. Deterministic, so handing the same summary to
 # several tests is one simulation instead of several.
 N = 2600

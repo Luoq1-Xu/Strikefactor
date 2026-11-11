@@ -262,6 +262,7 @@ def test_the_defense_is_timed_against_the_flight_the_ball_flies(monkeypatch):
             anim._flight_time_fraction(t_proj) * anim.duration_ms, rel=1e-9)
 
 
+@pytest.mark.slow
 def test_the_throw_the_player_sees_is_the_throw_that_decided_the_play():
     """"Never let the verdict contradict the picture." A throw from deep in
     the hole has to visibly take longer than one from on top of the bag, and

@@ -336,6 +336,7 @@ def _run_population(level, n, hand, seed):
     return out
 
 
+@pytest.mark.slow
 def test_no_pile_up_on_the_foul_lines():
     """The `_sample_hr_angle` lesson, applied to the new distribution.
 
@@ -362,6 +363,7 @@ def test_no_pile_up_on_the_foul_lines():
         f"{typical:.1f} in a typical neighbouring degree — that is a clamp")
 
 
+@pytest.mark.slow
 def test_a_harder_setting_sprays_more_contact_foul():
     """Difficulty reaches the ball's direction with nothing tuned for it.
 

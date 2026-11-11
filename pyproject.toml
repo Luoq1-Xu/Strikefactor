@@ -73,21 +73,29 @@ filterwarnings = ["ignore::DeprecationWarning"]
 # NOTE: SDL is forced to its dummy video/audio drivers in tests/conftest.py,
 # before pygame is imported, so the suite needs no display.
 #
-# The suite is ~900 tests but its runtime is not spread across them: a handful
-# of Monte Carlo fielding tests run thousands of full `HitAnimation`s and
-# account for the great majority of the wall clock, while ~850 tests finish in
-# under 5 ms each. That shape is what picks `worksteal` over the alternatives.
-# `--dist loadfile` pins each file to one worker, which leaves the slowest
-# *file* as an irreducible critical path (32 s, nearly all of it
-# test_infield_hit_verdict.py); `--dist load` splits per test but deals them
-# out up front, so a worker handed two long tests still finishes last (27 s).
-# `worksteal` rebalances as workers go idle, which is exactly the case here —
-# a few very long tests among many instant ones. Measured on 12 cores:
-# 115 s serial before this, 83 s serial after the sweep caching, 22 s here.
+# Two tiers. A plain `pytest` skips the tests marked `slow`, which play out
+# hundreds of batted balls or swings, and finishes in a few seconds. Run
+# everything before merging:
 #
-# Run a single test or a debugger with `-n0`, which disables xdist entirely:
-# breakpoints and `-s` do not work through a worker process.
-addopts = ["-n", "auto", "--dist", "worksteal"]
+#     uv run pytest -m ""
+#
+# A `-m` on the command line replaces the one below, so `-m ""` also has to be
+# passed to run a single slow test by its id.
+#
+# The slow tests are a few very long ones among many instant ones, which is
+# what picks `worksteal`: it rebalances as workers go idle, where `load` deals
+# tests out up front and `loadfile` leaves the slowest file as the critical
+# path.
+#
+# Run a debugger with `-n0`, which disables xdist entirely: breakpoints and
+# `-s` do not work through a worker process.
+markers = [
+    "slow: simulates hundreds of plays or swings; skipped unless -m \"\" is passed",
+]
+# No test takes more than a few seconds. If one ever runs this long, dump every
+# thread's stack so the stuck test names itself instead of the run going quiet.
+faulthandler_timeout = 120
+addopts = ["-n", "auto", "--dist", "worksteal", "-m", "not slow"]
 
 [tool.ruff]
 target-version = "py312"

@@ -130,6 +130,7 @@ def test_fielder_role_is_only_set_when_somebody_fielded_it():
     assert finished.fielder_role is not None
 
 
+@pytest.mark.slow
 def test_a_play_with_no_race_reports_no_margin():
     """NULL rather than 0.0. A ball nobody raced for has no margin, and
     recording a zero would put a spike at dead-even in a distribution whose
@@ -380,6 +381,7 @@ def test_the_base_race_margin_round_trips(db_path):
         db.close()
 
 
+@pytest.mark.slow
 def test_each_race_lands_in_its_own_margin():
     """A ball that got past the infield carries its base race; one fielded in
     the infield carries the throw to first; a ball caught in the air carries

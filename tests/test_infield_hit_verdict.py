@@ -20,6 +20,9 @@ import pytest
 from strikefactor.gameplay import hit_animation as ha
 from tools import sim
 
+# Every test here plays out a few hundred balls or swings.
+pytestmark = pytest.mark.slow
+
 
 class _StubBatter:
     def __init__(self, hand="R"):

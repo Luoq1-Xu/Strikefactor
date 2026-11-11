@@ -913,6 +913,7 @@ def test_the_frame_holds_everything_it_draws(overlay, ms):
         assert lo < depth < hi
 
 
+@pytest.mark.slow
 def test_a_struck_swing_renders_in_both_views(overlay):
     """Including the reach annotation, which only exists on a real contact —
     every other overlay test runs the whiff path, where `contact` is None."""

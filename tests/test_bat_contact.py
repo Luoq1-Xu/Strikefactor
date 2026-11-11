@@ -449,6 +449,7 @@ DIFFICULTIES = [("ROOKIE", 1.4, 1.5), ("AMATEUR", 1.0, 1.0), ("PRO", 0.9, 0.8),
                 ("ALL_STAR", 0.8, 0.6), ("HALL_OF_FAME", 0.7, 0.4)]
 
 
+@pytest.mark.slow
 def test_difficulty_narrows_both_touching_the_ball_and_squaring_it_up():
     """It has to reach both. The tolerances decide whether the bat found the
     ball at all; without `foul_threshold` moving too, a harder setting would
