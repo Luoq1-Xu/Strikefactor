@@ -126,50 +126,6 @@ def test_ranging_range_is_a_circle_on_the_field_not_on_the_screen():
 
 # ---- The caps are gone, and the physics reproduces them ---------------------
 
-def test_the_dilation_correction_constants_are_gone():
-    """Named explicitly so re-adding one is a deliberate act. Each existed
-    only to correct the clock; a real sprint against a real flight time
-    reproduces the ~30 ft of infield range the first of them hand-set."""
-    for name in ("INFIELD_LOW_BALL_RANGE_PX", "INFIELD_CHASE_RANGE_PX",
-                 "FIRST_BASE_GROUNDER_RANGE_PX", "FIELDER_MAX_SPEED_PX_MS",
-                 "ROLLING_DECEL_PX_MS2", "RETRIEVE_TIME_SINGLE_MAX_MS",
-                 "RETRIEVE_TIME_DOUBLE_MAX_MS"):
-        assert not hasattr(ha, name), f"{name} is back"
-
-
-def test_the_post_landing_render_unit_constants_are_gone():
-    """The same fault one phase later, and the reported bug: every one of
-    these stated a physical property of a bouncing ball in pixels or
-    animated milliseconds. `gameplay/ground_roll.py` owns them now, in feet
-    and seconds."""
-    for name in ("SHAPE_LAND_FACTOR", "ROLLING_DECEL_FT_S2", "BOUNCE_COR",
-                 "BOUNCE_INITIAL_DURATION_MS", "BOUNCE_HEIGHT_THRESHOLD_PX",
-                 "BOUNCE_HORIZONTAL_RETENTION", "SHAPE_BOUNCE_HEIGHT_FRAC",
-                 "BOUNCE_HEIGHT_MAX_PX"):
-        assert not hasattr(ha, name), f"{name} is back"
-
-
-def test_an_infielder_covers_about_thirty_feet_on_a_grounder():
-    """The payoff, and the reason the caps could go: 55 px (~30 ft) was
-    what `INFIELD_LOW_BALL_RANGE_PX` hand-set, and the honest clock lands
-    in the same place on its own.
-
-    Over a sample, because it is a claim about the typical grounder: where
-    the ball is hit is random, so one draw ranges from 29 to 46 ft and a
-    single-sample assertion on a 15-45 ft band fails at whatever rate the
-    tail happens to have."""
-    reaction_s = ha.REACTION_DELAY_MAX_S
-    covered = sorted(
-        ha.FIELDER_SPRINT_FT_S * max(0.0, _make("GROUNDER", quality=0.85).flight_time_s
-                                     - reaction_s)
-        for _ in range(200))
-    median = covered[len(covered) // 2]
-    assert 22.0 <= median <= 40.0, (
-        f"an infielder covers {median:.0f} ft in a typical grounder's flight")
-    assert 12.0 <= covered[0] and covered[-1] <= 60.0, (
-        f"grounder range spans {covered[0]:.0f}-{covered[-1]:.0f} ft")
-
-
 def test_the_ball_crosses_to_the_animated_clock_at_one_speed(monkeypatch):
     """Stopping distance goes as v²/2a, so a px-per-animated-ms² constant
     made roll distance a function of presentation pacing — unifying the

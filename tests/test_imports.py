@@ -9,8 +9,6 @@ script-relative import, these fail immediately.
 import importlib
 import pkgutil
 
-import pytest
-
 import strikefactor
 
 # Modules that must not pull in heavy or on-disk resources merely by being
@@ -28,10 +26,15 @@ def _all_module_names():
     return sorted(names)
 
 
-@pytest.mark.parametrize("module_name", _all_module_names())
-def test_module_imports(module_name):
+def test_every_module_imports():
     """Every module in the package imports cleanly."""
-    importlib.import_module(module_name)
+    broken = {}
+    for name in _all_module_names():
+        try:
+            importlib.import_module(name)
+        except Exception as exc:  # collect them all, so one run names every broken module
+            broken[name] = repr(exc)
+    assert not broken
 
 
 def test_package_has_expected_subpackages():

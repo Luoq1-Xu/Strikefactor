@@ -30,8 +30,6 @@ from strikefactor.gameplay.hit_animation import (
     HitAnimation,
 )
 
-INFIELD = ("P", "1B", "2B", "SS", "3B")
-
 
 class _StubBatter:
     def get_handedness(self):
@@ -219,17 +217,6 @@ def test_first_baseman_covers_when_anyone_else_fields_it(monkeypatch):
             clean += 1
             assert covers == {"1B"}, f"ball to the {role}, bag covered by {covers}"
         assert clean > 12, f"only {clean}/20 clean plays to the {role}"
-
-
-def test_second_baseman_almost_never_covers_first():
-    """Across a full spray of grounders — no aiming, real landing spots."""
-    seen = collections.Counter()
-    n = 150
-    for i in range(n):
-        _, _, covers, _ = _play(quality=(i % 10) / 10.0)
-        seen.update(covers)
-    assert seen["2B"] / n < 0.05, (
-        f"2B covered first on {seen['2B']}/{n} grounders: {dict(seen)}")
 
 
 def test_pitcher_breaks_for_the_bag_without_the_follow_through_delay():

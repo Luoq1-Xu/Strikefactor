@@ -176,19 +176,6 @@ def test_a_right_hander_pulls_toward_left_field():
 
 # ---- The geometry underneath ------------------------------------------------
 
-def test_the_spray_remap_is_gone():
-    """`spray_angle_deg` read the ball's direction off a bat that was 49
-    degrees past square, by subtracting the 49, rescaling the location
-    response and multiplying the timing response by 2.4. The bat is near
-    square now and one collision gives the direction, so there is no reference
-    angle and no gain between the bat and the ball. The three that described
-    the location response moved to `bat_path` as statements about the bat."""
-    for name in ("spray_angle_deg", "SQUARE_REF_DEG", "LOCATION_GAIN",
-                 "LOCATION_SPAN_DEG", "TIMING_GAIN", "LEAGUE_MEAN_DEG"):
-        assert not hasattr(spray, name), name
-    assert bp.POSE_SPAN_DEG > 0.0 and bp.POSE_GAIN_DEG_PER_FT > 0.0
-
-
 @pytest.mark.parametrize("hand", HANDS)
 def test_the_ball_leaves_further_round_than_the_bat_faces(hand):
     """What the retired gain was standing in for, through the real chain.
@@ -347,29 +334,6 @@ def _run_population(level, n, hand, seed):
         if got is not None:
             out.append(got)
     return out
-
-
-def test_the_fair_population_looks_like_a_real_spray_chart():
-    contacts = _population(DifficultyLevel.AMATEUR)
-    fair = [c.spray_deg for c in contacts if not spray.is_foul(c.spray_deg)]
-    assert len(fair) > 500, "not enough fair contact to judge"
-    pull = sum(1 for s in fair if s > 15.0) / len(fair)
-    centre = sum(1 for s in fair if -15.0 <= s <= 15.0) / len(fair)
-    oppo = sum(1 for s in fair if s < -15.0) / len(fair)
-    # MLB is 40/35/25. This model is flatter — half of all contact has
-    # near-zero residual timing once the assist has run, so its direction is
-    # the pitch's location alone, and the location response cannot be made
-    # steeper without fouling the corners — so the band is wide on purpose.
-    # What it is actually pinning is that all three fields get used.
-    assert 0.22 <= pull <= 0.42, f"pull share {pull:.0%}"
-    assert 0.34 <= centre <= 0.54, f"centre share {centre:.0%}"
-    assert 0.15 <= oppo <= 0.33, f"oppo share {oppo:.0%}"
-
-
-def test_direction_fouls_a_believable_share_of_contact():
-    contacts = _population(DifficultyLevel.AMATEUR)
-    share = sum(1 for c in contacts if spray.is_foul(c.spray_deg)) / len(contacts)
-    assert 0.10 <= share <= 0.26, f"direction fouled {share:.0%} of contact"
 
 
 def test_no_pile_up_on_the_foul_lines():

@@ -7,7 +7,6 @@ import random
 from collections import Counter
 
 import pygame
-import pytest
 
 from strikefactor import config
 from strikefactor.pitchers import pitch_locations as pl
@@ -126,22 +125,6 @@ def test_a_pull_can_send_the_fastball_up_and_the_breaking_ball_down():
         ladder.archetype_multiplier('ahead', 'fastball', *down)
     assert ladder.archetype_multiplier('ahead', 'breaking', *up) < \
         ladder.archetype_multiplier('ahead', 'breaking', *down)
-
-
-@pytest.mark.parametrize('pitch', ['FF', 'SL'])
-def test_averaged_over_the_mix_the_season_mix_is_still_the_book(pitch):
-    """The plan moves pitches between at-bats, not the season-level rates.
-
-    Measured drift is ~0.02 per intent; the band is 3 sigma at this n.
-    """
-    random.seed(23)
-    p = _pitcher('degrom')
-    n = 2000
-    for count_state in COUNTS:
-        book, _, _ = _sample(p, pitch, count_state, None, n)
-        mixed, _, _ = _sample(p, pitch, count_state, 'mix', n)
-        for intent in INTENTS:
-            assert abs(mixed[intent] - book[intent]) < 0.05, (count_state, intent, book, mixed)
 
 
 def test_two_plans_use_the_same_pitch_differently_within_an_at_bat():

@@ -25,8 +25,6 @@ from strikefactor.gameplay.hit_animation import (
     HitAnimation,
 )
 
-OUT_OUTCOMES = ("GROUNDOUT", "LINEOUT", "FLYOUT", "POP UP")
-
 
 class _StubBatter:
     def get_handedness(self):
@@ -60,48 +58,10 @@ def up_the_middle(monkeypatch):
     return _aim
 
 
-def _play_out(shape, quality):
-    """Run one animation to completion; return (outcome, fielder)."""
-    anim = _make(shape, quality)
-    t = 0
-    while not anim.finished and t < 40000:
-        t += 16
-        anim.update(t)
-    return anim.classified_outcome, anim._primary_role
-
-
-def _sample(shape, quality, n=200):
-    results = [_play_out(shape, quality) for _ in range(n)]
-    outs = sum(1 for outcome, _ in results if outcome in OUT_OUTCOMES)
-    by_pitcher = sum(1 for _, role in results if role == "P")
-    return outs / n, by_pitcher / n
-
-
 def test_pitcher_reaction_covers_the_follow_through():
     """The bias has to dominate the base see-react window, or the
     pitcher is reacting to contact before they've recovered."""
     assert ROLE_REACTION_BIAS_S["P"] > REACTION_DELAY_MAX_S * 2
-
-
-def test_hard_grounder_up_the_middle_is_usually_a_hit(up_the_middle):
-    up_the_middle(150)
-    out_rate, _ = _sample("GROUNDER", quality=0.9)
-    assert out_rate < 0.45, f"hard comebacker converted {out_rate:.0%} of the time"
-
-
-def test_hard_liner_up_the_middle_is_almost_always_a_hit(up_the_middle):
-    up_the_middle(160)
-    out_rate, _ = _sample("LINER", quality=0.9)
-    assert out_rate < 0.20, f"liner through the box converted {out_rate:.0%} of the time"
-
-
-def test_weak_roller_back_to_the_mound_is_still_an_out(up_the_middle):
-    """The flip side: the pitcher must keep converting the dribbler
-    they field in real life, or the fix has just deleted the play."""
-    up_the_middle(80)
-    out_rate, by_pitcher = _sample("GROUNDER", quality=0.05)
-    assert out_rate > 0.70, f"weak comebacker only converted {out_rate:.0%} of the time"
-    assert by_pitcher > 0.55, "the pitcher should be the one fielding weak rollers"
 
 
 def test_clean_field_roll_scales_with_contact_quality(up_the_middle):

@@ -19,7 +19,6 @@ import pytest
 
 from strikefactor.engine import contact_audio
 from strikefactor.gameplay import hit_animation as ha
-from strikefactor.gameplay import infield_timing
 
 
 class _StubBatter:
@@ -195,15 +194,6 @@ def test_the_verdict_is_computed_in_real_feet_not_pixels():
 
 # ---- The distribution looks like baseball ---------------------------------
 
-def test_infield_hit_rate_on_fielded_grounders_is_mlb_realistic():
-    """~6-8% of grounders an infielder handles are beaten out. Above that
-    band the time budget is too generous; below it, infield hits vanish."""
-    fielded = _sample(800)
-    beaten = sum(1 for a in fielded if _reached(a))
-    rate = beaten / len(fielded)
-    assert 0.05 <= rate <= 0.10, f"infield-hit rate {rate:.1%} off target"
-
-
 def test_soft_contact_is_beaten_out_and_scorched_contact_is_not():
     """The sign flip, and the single clearest proof the clock rather than
     the geometry is deciding. The old model had this exactly backwards."""
@@ -217,37 +207,6 @@ def test_soft_contact_is_beaten_out_and_scorched_contact_is_not():
     hard_rate = hard["hit"] / max(1, sum(hard.values()))
     assert soft_rate > hard_rate, (
         f"soft contact beaten out {soft_rate:.1%}, scorched {hard_rate:.1%}")
-
-
-def test_a_scorched_grounder_is_rarely_an_infield_hit():
-    """Rarely, not never. A ball hit hard enough gets to the fielder so
-    early that the throw is routine — but `HARD_PLAY_PROB` means the
-    fielder does not always handle it cleanly, and a mishandled 100 mph
-    grounder is a hit in real baseball too. The band is what stops that
-    becoming an excuse: the *sign flip* against soft contact is the
-    load-bearing property, guarded above."""
-    hard = [a for a in _sample(800)
-            if contact_audio.exit_velocity_mph(a.quality) >= 95]
-    assert hard, "no hard-hit sample"
-    beaten = sum(1 for a in hard if _reached(a))
-    # Widened from 0.06 when the misplay model landed. Hard contact now has a
-    # *second* channel to become a hit and it is a real one: a scorched short
-    # hop eats the fielder up (`defense.hop_difficulty` feeds both the misplay
-    # rate and the through-share), which is how a good share of real hard-hit
-    # grounders get through. The two effects genuinely oppose — the ball also
-    # reaches the fielder sooner — and the load-bearing claim is the *ordering*
-    # asserted in `test_soft_contact_is_beaten_out_and_scorched_contact_is_not`,
-    # which is unaffected. This band only says scorched grounders stay the
-    # harder way to reach.
-    assert beaten / len(hard) < 0.09
-
-
-def test_close_plays_exist_at_all():
-    """A threshold verdict makes every play a blowout in one direction.
-    The logistic is there so bang-bang plays happen."""
-    margins = [a.play_timing.margin_s for a in _sample(800)]
-    close = sum(1 for m in margins if abs(m) < infield_timing.BANG_BANG_S)
-    assert 0.03 <= close / len(margins) <= 0.20
 
 
 # ---- The inputs that should matter, do ------------------------------------

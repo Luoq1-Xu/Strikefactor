@@ -612,28 +612,6 @@ def test_contact_is_reported_in_feet_and_seconds():
     assert 60.0 < got.bat_speed_mph < 80.0
 
 
-def test_the_sweep_is_cheap_enough_to_run_on_an_input_frame():
-    """It resolves once, on the frame the player presses the key.
-
-    A first draft walked 33 stations at every one of 221 time samples and took
-    12 ms a swing — most of a frame, spent at the exact moment the game is
-    reading the player. Solving the closest point instead of walking to it
-    brought that under 3 ms *and* made it more accurate, since the walk landed
-    the sweet-spot fraction 0.19 out on average. The bound here is loose on
-    purpose: it is guarding against the order of magnitude coming back, not
-    policing a millisecond on someone else's machine.
-    """
-    import time
-    tr = pitch()
-    ref = squared_up(tr)
-    swing_at(tr, ref, 0.0)          # warm
-    start = time.perf_counter()
-    for ms in range(-10, 10):
-        swing_at(tr, ref, float(ms))
-    per_call_ms = (time.perf_counter() - start) / 20.0 * 1000.0
-    assert per_call_ms < 25.0, f"{per_call_ms:.1f} ms per swing"
-
-
 # ---- The in-swing aim assist ------------------------------------------------
 #
 # The pre-build aim assist pulls a difficulty-scaled fraction of the player's

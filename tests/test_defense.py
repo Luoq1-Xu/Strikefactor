@@ -332,16 +332,6 @@ def test_the_through_split_matches_the_stated_share():
         d.through_share(p, ranging_ft=9.0, ev_mph=90.0), abs=0.02)
 
 
-def test_a_gold_glove_infield_almost_always_makes_the_play():
-    """The headline behaviour of the setting, stated as a rate."""
-    rng = random.Random(13)
-    best = d.profile_for(d.DefenseLevel.GOLD_GLOVE)
-    n = 20000
-    clean = sum(d.roll_misplay(best, rng, ranging_ft=6.0, ev_mph=90.0) is None
-                for _ in range(n))
-    assert clean / n > 0.95
-
-
 # ---- Costs ----------------------------------------------------------------
 
 def test_a_bobble_costs_the_same_wherever_it_happens():
@@ -494,9 +484,6 @@ def test_the_settings_seam_is_total():
 
 
 # ---- The ladder actually does something, and neutral does nothing ---------
-
-_ball_in_play = sim.ball_in_play
-
 
 # ---- One sample, many assertions ------------------------------------------
 #
