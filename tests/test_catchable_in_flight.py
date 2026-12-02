@@ -4,18 +4,6 @@ Two rules said otherwise, each for a reason that had stopped being true, and
 both produced the same picture: the outfielder camped under the ball, the ball
 landing on him, and an extra-base hit.
 
-* **A ball on its way to the fence could not be caught at all.** The in-flight
-  catch check was skipped outright for wall candidates, on the grounds that
-  those are aimed past every fielder by design. True of the coin flip that once
-  picked them — it aimed the ball into a gap — and false of `park.fence_verdict`,
-  which picks them off this ball's own carry along its own bearing, so a fly
-  that carries 402 ft straight at the centre fielder is one. Measured over
-  2,500 balls in play, all 72 wall candidates were doubles, and on 60 of them
-  a fielder stood inside glove range at glove height while the check was not
-  allowed to run. And there was nothing left to protect: a ball is off the wall
-  precisely when it reaches the fence *below* its 12 ft rim, so it arrives at
-  catchable height by construction.
-
 * **Outfielders could not catch pop-ups.** `POP_UP` is a launch angle over 50
   degrees and nothing else since the flight model became continuous, and at
   these exit velocities that carries a median of 178 ft and reaches 380 — so
@@ -43,36 +31,17 @@ from strikefactor.gameplay.hit_animation import (
     OUTFIELD_ROLES,
     HitAnimation,
 )
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
+from tools import sim
 
 
 def _play(anim, max_ms=20000, step=16):
-    t = 0
-    while not anim.finished and t < max_ms:
-        t += step
-        anim.update(t)
-    return anim
+    return sim.play_out(anim, step, max_ms)
 
 
-# How high up the face the fixture's wall ball arrives. Chest height at the
-# track, and well under the 8 ft glove *where the fielder meets it*: the catch
-# is asked on the frame the shadow reaches the line a live ball is held at,
-# `BALL_WALL_LIMIT_NORM`, about 2.7 ft in front of the face — and a ball on
-# the real descent (`ball_flight.DRAG_APEX_ANCHORS`) is falling at close to a
-# foot per foot of path there, so it is that much higher at the catch than at
-# the fence. Bisecting for the *midpoint of the off-the-wall band*, as this
-# fixture used to, put the ball 6 ft up the face and ~8.5 ft at the catch: a
-# ball that struck the fence over every fielder's glove, on every seed, which
-# left the ordering tests below with nothing to exercise.
+# How high up the face the fixture's wall ball arrives: chest height at the
+# track. The catch is asked about 2.7 ft in front of the face, where a ball on
+# its real descent is that much higher, so this keeps it under the 8 ft glove
+# where the fielder meets it.
 _WALL_BALL_HEIGHT_FT = 4.0
 
 
@@ -101,7 +70,7 @@ def _wall_ball_ev(spray_deg, launch_deg=30.0, height_ft=_WALL_BALL_HEIGHT_FT):
 
 def _wall_ball(seed, spray_deg=0.0, launch_deg=30.0):
     random.seed(seed)
-    anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=0.9, batted_ball_type="FLY", spray_deg=spray_deg,
                         launch_deg=launch_deg,
                         ev_mph=_wall_ball_ev(spray_deg, launch_deg))
@@ -111,7 +80,7 @@ def _wall_ball(seed, spray_deg=0.0, launch_deg=30.0):
 
 def _pop_up(seed, ev_mph, spray_deg=18.0, launch_deg=52.0):
     random.seed(seed)
-    return HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    return HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=0.75, batted_ball_type="POP_UP",
                         spray_deg=spray_deg, launch_deg=launch_deg, ev_mph=ev_mph)
 
@@ -120,14 +89,7 @@ def _pop_up(seed, ev_mph, spray_deg=18.0, launch_deg=52.0):
 
 
 def test_the_catch_ceiling_is_the_glove_and_is_stated_in_feet():
-    """One definition of how high a fielder can catch, converted at the seam.
-
-    It was a bare `25`, under a comment reading "px ≈ ft × 2.5 at the render
-    scale" — and the render scale is `FT_TO_PX_Y` = 1.10, so the ceiling it
-    described as 10 ft was 23. Nothing in the file could state it in feet,
-    which is the tell; this is the same units drift CLAUDE.md records for
-    `EV_CALIBRATION`, one axis over.
-    """
+    """One definition of how high a fielder can catch, converted at the seam."""
     assert ha.INTERCEPT_MAX_LIFT_PX == pytest.approx(
         ha.GLOVE_REACH_FT * ha.FT_TO_PX_Y)
     # The number that matters is the one in feet, so say what it may be: a
@@ -138,12 +100,9 @@ def test_the_catch_ceiling_is_the_glove_and_is_stated_in_feet():
 def _overhead_catch_fires(anim, height_ft):
     """Put a fielder on the ball's shadow, with the ball `height_ft` up.
 
-    The height is set by **moving the ball along its own flight** to the point
+    The height is set by moving the ball along its own flight to the point
     where the flight model says it is that high, not by writing a pixel offset
-    into `_ball`. That distinction is the whole change: the gate used to read
-    the drawn lift, so a test could synthesise one and never touch the arc —
-    which is exactly what this did, and it would have gone on passing against
-    an arc that had nothing to do with the launch angle.
+    into `_ball`, so the catch is tested against the arc the ball really flies.
     """
     f = anim.fielders["CF"]
     anim._elapsed = max(anim._elapsed, f.reaction_delay_ms + 1.0)
@@ -172,7 +131,7 @@ def test_a_ball_over_a_fielders_head_is_not_caught():
     through a whole play: same fielder, same flight, two heights."""
     def liner():
         random.seed(4)
-        return HitAnimation(_StubGame(), outcome="IN_PLAY",
+        return HitAnimation(sim.StubGame(), outcome="IN_PLAY",
                             on_complete=lambda: None, quality=0.8,
                             batted_ball_type="LINER", spray_deg=0.0,
                             launch_deg=18.0, ev_mph=100.0)
@@ -190,7 +149,7 @@ def test_the_catch_ceiling_is_asked_of_the_flight_and_not_the_picture():
     else cannot buy a catch — which it could when the gate read the drawn
     lift, and the drawn lift was `random.uniform(25, 40)` on a line drive."""
     random.seed(11)
-    anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=0.8, batted_ball_type="LINER", spray_deg=0.0,
                         launch_deg=18.0, ev_mph=100.0)
     f = anim.fielders["CF"]
@@ -242,7 +201,7 @@ def test_a_ball_that_reaches_the_wall_over_the_glove_is_not_caught():
 
     for seed in range(8):
         random.seed(seed)
-        anim = _play(HitAnimation(_StubGame(), outcome="IN_PLAY",
+        anim = _play(HitAnimation(sim.StubGame(), outcome="IN_PLAY",
                                   on_complete=lambda: None, quality=0.9,
                                   batted_ball_type="FLY", spray_deg=spray_deg,
                                   launch_deg=launch_deg, ev_mph=ev))
@@ -262,14 +221,7 @@ def test_a_ball_off_the_wall_is_not_an_automatic_extra_base_hit():
 
 
 def test_the_catch_is_asked_before_the_fence_is():
-    """A caught wall ball was caught *in front of* the wall.
-
-    The ordering is the whole of it: run the impact check first, as it used to
-    be, and on the crossing frame the ball is planted at the face and the
-    flight truncated — and the catch check would then hand the carom to
-    whichever fielder happened to be standing at the impact point, which is a
-    ball rebounding into somebody rather than a catch.
-    """
+    """A caught wall ball was caught *in front of* the wall."""
     caught = 0
     for seed in range(20):
         anim = _play(_wall_ball(seed))
@@ -303,7 +255,7 @@ def test_a_ball_that_clears_the_fence_is_still_a_home_run():
     ev = _wall_ball_ev(0.0) + 12.0
     assert park.fence_verdict(30.0, ev, spray.field_angle_rad(0.0, 1.0)) == park.OUT_OF_PARK
     random.seed(5)
-    anim = _play(HitAnimation(_StubGame(), outcome="HOME RUN",
+    anim = _play(HitAnimation(sim.StubGame(), outcome="HOME RUN",
                               on_complete=lambda: None, quality=0.9,
                               batted_ball_type="FLY", spray_deg=0.0,
                               launch_deg=30.0, ev_mph=ev))
@@ -375,7 +327,7 @@ def test_no_airborne_shape_excludes_a_fielder_by_shape_alone():
         pool = set(_pop_up(0, 95.0)._eligible_intercept_pool()) if shape == "POP_UP" else None
         if pool is None:
             random.seed(0)
-            anim = HitAnimation(_StubGame(), outcome="IN_PLAY",
+            anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY",
                                 on_complete=lambda: None, quality=0.8,
                                 batted_ball_type=shape, spray_deg=10.0)
             pool = set(anim._eligible_intercept_pool())

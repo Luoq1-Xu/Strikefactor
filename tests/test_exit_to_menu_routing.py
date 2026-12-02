@@ -1,9 +1,7 @@
 """The MAIN_MENU hotkey must return to the menu of the mode being played.
 
 `Game` can't be constructed headlessly (display + assets), so the routing
-method is bound to a stub that carries only the fields it reads. That is
-enough to pin the branch, which is the part that regressed: escaping a
-Sandbox session used to land in the Arcade pitcher-select menu.
+method is bound to a stub that carries only the fields it reads.
 """
 
 from strikefactor.main import Game

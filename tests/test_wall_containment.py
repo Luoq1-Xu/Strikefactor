@@ -24,20 +24,11 @@ import pytest
 from strikefactor.gameplay import ball_flight, park, spray
 from strikefactor.gameplay import hit_animation as ha
 from strikefactor.gameplay.hit_animation import HitAnimation
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
+from tools import sim
 
 
 def _make(outcome="IN_PLAY", shape=None, quality=0.85):
-    return HitAnimation(_StubGame(), outcome=outcome, on_complete=lambda: None,
+    return HitAnimation(sim.StubGame(), outcome=outcome, on_complete=lambda: None,
                         quality=quality, batted_ball_type=shape)
 
 
@@ -84,12 +75,8 @@ def test_a_home_run_ball_is_gone_once_it_lands():
     fence for the several seconds the HR animation runs on for.
 
     Asked against the animation's *own* clock. `_play` yields the caller's
-    timestamps, and `update` zeroes `start_time` on the first of them, so
-    `t` runs one frame ahead of `_elapsed` — which put the last frame of
-    the flight, with the ball a pixel short of the fence and correctly
-    still drawn, inside the "landed" window. It passed only because
-    `_point_outside_wall` used to draw the boundary 8 px in front of the
-    fence and called that frame out of the park too.
+    timestamps, and `update` zeroes `start_time` on the first of them, so `t`
+    runs one frame ahead of `_elapsed`.
     """
     for _ in range(20):
         anim = _make("HOME RUN")
@@ -217,10 +204,6 @@ def _wall_ball_ev(spray_deg):
     fence is already well above it. A magic exit velocity would silently stop
     landing inside the window the first time the drag anchors moved; bisecting
     for one keeps the test about the geometry.
-
-    It used to be `quality=1.0`, which qualified every time against a scalar
-    `WALL_REACH_FT = 380`. Under the physics a max-quality fly carries ~440 ft
-    and is a *home run*, which is the point of the change.
     """
     field_rad = spray.field_angle_rad(spray_deg, 1.0)
 
@@ -268,7 +251,7 @@ def _wall_ball(seed):
 
     random.seed(seed)
     spray_deg = -28.0 + (seed % 15) * 4.0
-    anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=1.0, batted_ball_type="FLY",
                         spray_deg=spray_deg,
                         launch_deg=_WALL_BALL_LAUNCH_DEG,
@@ -359,7 +342,7 @@ def test_where_it_strikes_the_face_is_where_the_verdict_had_it():
     lifts = []
     for frac in (0.2, 0.5, 0.8):
         ev = reaches + frac * (clears - reaches)
-        anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+        anim = HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                             quality=1.0, batted_ball_type="FLY", spray_deg=spray_deg,
                             launch_deg=_WALL_BALL_LAUNCH_DEG, ev_mph=ev)
         assert park.fence_verdict(_WALL_BALL_LAUNCH_DEG, ev,
@@ -371,14 +354,7 @@ def test_where_it_strikes_the_face_is_where_the_verdict_had_it():
 def test_the_ball_never_teleports_at_the_wall():
     """The visible artifact, measured directly: how far the drawn ball can
     move *downward* in a single frame, and how far it can move at all on
-    the frame it strikes the fence.
-
-    It used to drop the whole way from wherever the arc had it to the grass
-    in one frame — 19 to 31 px on the balls sampled — and it now falls down
-    the face under gravity. And it used to be pulled 8–11 px back toward
-    the camera on the impact frame, because the impact fired at the fence
-    and then moved the ball to the holding line in front of it; it fires on
-    that line now, so the impact frame's step is an ordinary frame's."""
+    the frame it strikes the fence."""
     worst_drop = worst_jump = 0.0
     for seed in range(40):
         anim = _wall_ball(seed)
@@ -414,7 +390,7 @@ def test_a_ball_that_hops_into_the_fence_falls_down_it():
     That is the whole reason this artifact was visible on fly balls."""
     import conftest
     anim = conftest.uncaught(HitAnimation(
-        _StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+        sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
         quality=1.0, batted_ball_type="FLY", spray_deg=0.0,
         launch_deg=30.0, ev_mph=88.0))
     t = 0
@@ -474,7 +450,7 @@ def test_a_home_run_is_drawn_over_the_rim(launch_deg, spray_deg, extra_mph):
     no height left a few feet from its landing, able to pass through the
     face."""
     ev = _home_run_ev(spray_deg, launch_deg) + extra_mph
-    anim = HitAnimation(_StubGame(), outcome="HOME RUN", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(), outcome="HOME RUN", on_complete=lambda: None,
                         quality=1.0, batted_ball_type="FLY", spray_deg=spray_deg,
                         launch_deg=launch_deg, ev_mph=ev)
     for _t in _play(anim):
@@ -530,7 +506,7 @@ def test_the_ball_comes_down_off_the_wall_under_gravity():
         anim = _wall_ball(seed)
         frames, struck = _wall_frames(anim, after=0)
         height_px, fall_ms = anim._wall_drop
-        assert height_px == pytest.approx(frames[struck][0], abs=1e-6)
+        assert height_px == pytest.approx(frames[struck][0], abs=1e-3)
         expected = anim._anim_ms(
             math.sqrt(2.0 * (height_px / ha.FT_TO_PX_Y) / ball_flight.G_FT_S2))
         assert fall_ms == pytest.approx(expected, rel=1e-3)

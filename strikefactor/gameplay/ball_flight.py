@@ -345,6 +345,34 @@ def carry_distance_ft(launch_deg, ev_mph):
     return max(0.0, r * drag_range_factor(launch_deg, ev_mph))
 
 
+# Height the ball is struck at, for `first_bounce_distance_ft`: the middle of
+# the strike zone. Nominal, because the animation does not carry the contact
+# point — and at ground-ball angles the answer is dominated by it either way.
+CONTACT_HEIGHT_FT = 2.5
+
+
+def first_bounce_distance_ft(launch_deg, ev_mph,
+                             contact_height_ft=CONTACT_HEIGHT_FT):
+    """Where a ground ball first touches the grass, in feet from the plate.
+
+    Statcast's "distance" for a ball hit on the ground, and a **readout
+    only**: nothing in the game flies a grounder on this. `carry_distance_ft`
+    launches from ground level, which is negligible on a fly ball and is the
+    whole answer on a grounder — it gives 0 ft for anything hit downward. This
+    is the same projectile started from where the bat met it,
+
+        d = (v cos(theta) / g) (v sin(theta) + sqrt(v^2 sin^2(theta) + 2 g h))
+
+    with the same drag correction.
+    """
+    v = max(0.0, ev_mph or 0.0) * 5280.0 / 3600.0
+    theta = math.radians(launch_deg)
+    vz = v * math.sin(theta)
+    d = (v * math.cos(theta) / G_FT_S2) * (
+        vz + math.sqrt(vz * vz + 2.0 * G_FT_S2 * max(0.0, contact_height_ft)))
+    return max(0.0, d * drag_range_factor(launch_deg, ev_mph))
+
+
 def hang_time_s(launch_deg, distance_ft):
     """Contact to landing for an airborne batted ball, in real seconds.
 

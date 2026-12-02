@@ -73,16 +73,15 @@ def _early_send(anim):
 
 _LEVELS = ["sandlot", "minors", "league", "gold_glove"]
 
-# Every (frame step, command period) pair, each run at one defense level picked
-# by a Latin square, so every level still meets every step and every period
-# exactly once. The full 4 x 4 x 4 grid was 64 runs and the slowest single
-# function in the suite; this keeps every pairwise interaction in 16.
-_EXCHANGE_CASES = [(step, period, _LEVELS[(i + j) % 4])
-                   for i, step in enumerate([8, 16, 50, 250])
-                   for j, period in enumerate([16, 160, 400, 800])]
+# Frame step x command period x defense. Each pair of values meets once, which
+# takes 16 cases; the full product is 64 and the extra 48 repeat combinations
+# these already cover two axes at a time.
+_RUNDOWN_CASES = [(step, period, _LEVELS[(i + j) % 4])
+                  for i, step in enumerate([8, 16, 50, 250])
+                  for j, period in enumerate([16, 160, 400, 800])]
 
 
-@pytest.mark.parametrize("step,period,level", _EXCHANGE_CASES)
+@pytest.mark.parametrize("step,period,level", _RUNDOWN_CASES)
 def test_alternating_send_and_retreat_cannot_sustain_an_endless_throw_exchange(step, period, level):
     anim = _animation(level=level)
     _early_send(anim)
@@ -211,7 +210,7 @@ def test_one_send_stops_at_second_even_when_another_base_might_be_safe(step):
 
 
 @pytest.mark.parametrize("step", [16, 250])
-def test_held_runner_can_be_sent_after_a_catch_without_backdating_departure(step):
+def test_held_runner_can_be_sent_after_a_catch_without_backdating_departure(no_leads, step):
     anim = _animation(bases=(3,), shape="FLY")
     anim.start_time = 0
     anim._elapsed = 4000
@@ -244,12 +243,10 @@ def test_retreat_cannot_run_into_a_base_reserved_by_another_runner():
 
 
 
-_SITUATIONS = [((), 0), ((1, 2, 3), 0), ((1, 2), 2)]
-
-# Every shape at every defense level, with the base/out situation and the hand
-# rotated through them so that every pair of values (shape x situation
-# included) still appears. The full product was 72 runs; this is 12.
-_NO_INPUT_CASES = [(shape, *_SITUATIONS[(i + j) % 3], level, "RL"[(i + j) % 2])
+# Shape x base state x defense x handedness, again with every pair of values
+# meeting at least once: 12 cases where the full product is 72.
+_BASE_STATES = [((), 0), ((1, 2, 3), 0), ((1, 2), 2)]
+_NO_INPUT_CASES = [(shape, *_BASE_STATES[(i + j) % 3], level, "RL"[(i + j) % 2])
                    for i, level in enumerate(_LEVELS)
                    for j, shape in enumerate(["LINER", "FLY", "POP_UP"])]
 
@@ -335,7 +332,7 @@ def test_released_throw_is_preserved_when_a_new_runner_becomes_a_threat():
 
 
 @pytest.mark.parametrize("step", [16, 250])
-def test_queued_send_changes_an_unreleased_throw_after_visible_rounding(step):
+def test_queued_send_changes_an_unreleased_throw_after_visible_rounding(step, no_leads):
     anim = _animation(bases=(2,), shape="GROUNDER")
     _early_send(anim)
     _pickup(anim, time=3.0)
@@ -399,7 +396,7 @@ def test_lead_send_continues_after_the_batter_is_retired_at_first(step, game_mod
 
 @pytest.mark.parametrize("step", [16, 250])
 @pytest.mark.parametrize("game_mode,outs", [("arcade", 1), ("sandbox", 2), ("sandbox", 10)])
-def test_defense_tags_one_runner_then_throws_at_another_with_two_running_outs(step, game_mode, outs):
+def test_defense_tags_one_runner_then_throws_at_another_with_two_running_outs(no_leads, step, game_mode, outs):
     anim = _animation(bases=(3,), outs=outs, game_mode=game_mode)
     anim._circuits["3"].commit_next(1.4)
     anim.runner = BatterRun(4.3)

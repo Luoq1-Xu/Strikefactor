@@ -88,7 +88,7 @@ def test_second_base_uses_the_available_infielder_instead_of_waiting_for_the_oth
 
 
 @pytest.mark.parametrize("step_ms", [16, 250])
-def test_deep_fly_allows_one_tag_up_from_second_without_rounding_home(step_ms):
+def test_deep_fly_allows_one_tag_up_from_second_without_rounding_home(no_leads, step_ms):
     anim = _catch((0, 370), bases=(2,), ready_cutoff=True)
     record = _finish(anim, step_ms)
     result = record.running_result
@@ -122,7 +122,7 @@ def test_deep_fly_still_scores_a_legitimate_sacrifice_from_third(game_mode, outs
     assert runner.scored_s < anim._return_legs[-1].arrival_s
 
 
-def test_third_out_catch_stops_runners_who_already_broke_on_contact():
+def test_third_out_catch_stops_runners_who_already_broke_on_contact(no_leads):
     anim = _catch((0, 370), bases=(2, 3), outs=2)
     assert all(route.position_at(1.0) != BASE_FT[route.start_base]
                for rid, route in anim._circuits.items() if rid != "B")
@@ -200,7 +200,11 @@ def test_home_run_banner_at_the_fence_keeps_scoring_and_publication_once(monkeyp
     assert game.last_fielding_play is None
     assert anim._elapsed < anim._anim_ms(anim._circuits["B"].arrival_s)
     if action == "watch":
-        sim._handle_hit_animation_phase(anim._anim_ms(anim._circuits["B"].arrival_s + 1), 0.016)
+        # Watched to its end, however long this ball takes to come down: the
+        # play is not over a fixed time after the batter touches home.
+        while "publish" not in calls and t < 60000:
+            t += 100
+            sim._handle_hit_animation_phase(t, 0.016)
         assert calls == ["banner", "publish"]
         assert anim.runner_frame(anim._elapsed).state == "scored"
     else:

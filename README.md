@@ -288,7 +288,8 @@ Power swings increase extra-base hit potential but require more precise timing. 
 For development, `uv sync` also installs the dev tools (pytest, pytest-xdist, ruff):
 
 ```bash
-uv run pytest            # test suite
+uv run pytest            # fast tests (a few seconds)
+uv run pytest -m ""      # everything, including the slow simulation tests
 uv run ruff check .      # lint
 uv run python pitch_analysis.py   # offline pitch analysis figures + report
 ```

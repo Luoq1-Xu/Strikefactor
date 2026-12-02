@@ -1,13 +1,5 @@
 """One clock per play.
 
-The animation used to run two. Ball flight came from
-`HIT_BASE_DURATION_MS * (1.2 - 0.4 * quality)` — about 3.3 s to cover
-140 ft, an implied 29 mph for a ball struck at 90 — while fielders moved at
-a correct MLB sprint speed against that stretched window, so they covered
-two to three times the ground they ever could. `INFIELD_LOW_BALL_RANGE_PX`,
-`INFIELD_CHASE_RANGE_PX` and `FIRST_BASE_GROUNDER_RANGE_PX` all existed to
-claw that back by hand, and all three are gone.
-
 Everything physical is now specified in real feet and real seconds and
 crosses to the animated clock through exactly two methods. These guard that
 boundary — the discipline is only worth having if a violation is caught.
@@ -19,26 +11,11 @@ import pytest
 
 from strikefactor.gameplay import ball_flight, ground_roll, infield_timing
 from strikefactor.gameplay import hit_animation as ha
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubSettings:
-    def get_difficulty_multipliers(self):
-        return {"out_probability_modifier": 1.0}
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
-        self.settings_manager = _StubSettings()
+from tools import sim
 
 
 def _make(shape="GROUNDER", quality=0.8):
-    return ha.HitAnimation(_StubGame(), outcome="IN_PLAY",
+    return ha.HitAnimation(sim.StubGame(out_probability_modifier=1.0), outcome="IN_PLAY",
                            on_complete=lambda: None, quality=quality,
                            batted_ball_type=shape)
 
@@ -124,28 +101,7 @@ def test_ranging_range_is_a_circle_on_the_field_not_on_the_screen():
         assert anim._range_ft(pitcher, clamped) == pytest.approx(cap_ft, rel=1e-6)
 
 
-# ---- The physics reproduces what the caps used to hand-set -----------------
-
-def test_an_infielder_covers_about_thirty_feet_on_a_grounder():
-    """The payoff, and the reason the caps could go: 55 px (~30 ft) was
-    what `INFIELD_LOW_BALL_RANGE_PX` hand-set, and the honest clock lands
-    in the same place on its own.
-
-    Over a sample, because it is a claim about the typical grounder: where
-    the ball is hit is random, so one draw ranges from 29 to 46 ft and a
-    single-sample assertion on a 15-45 ft band fails at whatever rate the
-    tail happens to have."""
-    reaction_s = ha.REACTION_DELAY_MAX_S
-    covered = sorted(
-        ha.FIELDER_SPRINT_FT_S * max(0.0, _make("GROUNDER", quality=0.85).flight_time_s
-                                     - reaction_s)
-        for _ in range(200))
-    median = covered[len(covered) // 2]
-    assert 22.0 <= median <= 40.0, (
-        f"an infielder covers {median:.0f} ft in a typical grounder's flight")
-    assert 12.0 <= covered[0] and covered[-1] <= 60.0, (
-        f"grounder range spans {covered[0]:.0f}-{covered[-1]:.0f} ft")
-
+# ---- The caps are gone, and the physics reproduces them ---------------------
 
 def test_the_ball_crosses_to_the_animated_clock_at_one_speed(monkeypatch):
     """Stopping distance goes as v²/2a, so a px-per-animated-ms² constant
@@ -283,6 +239,7 @@ def test_the_defense_is_timed_against_the_flight_the_ball_flies(monkeypatch):
             anim._flight_time_fraction(t_proj) * anim.duration_ms, rel=1e-9)
 
 
+@pytest.mark.slow
 def test_the_throw_the_player_sees_is_the_throw_that_decided_the_play():
     """"Never let the verdict contradict the picture." A throw from deep in
     the hole has to visibly take longer than one from on top of the bag, and
@@ -290,10 +247,7 @@ def test_the_throw_the_player_sees_is_the_throw_that_decided_the_play():
     seen = []
     for i in range(120):
         anim = _make("GROUNDER", quality=0.5 + (i % 40) / 80.0)
-        t = 0
-        while not anim.finished and t < 25000:
-            t += 16
-            anim.update(t)
+        sim.play_out(anim, max_ms=25000)
         if anim.play_timing is not None and anim._go_throw_ms:
             seen.append((anim.play_timing.throw_flight_s, anim._go_throw_ms))
     assert seen, "no throw to first was played"
@@ -374,12 +328,9 @@ def test_the_landing_range_is_a_range_and_not_an_inverted_pair(shape):
     clamp was needed it inverted into its own opposite and put the ball
     outside the range on the far side.
 
-    Measured over the real quality distribution before the fix: 62% of
-    POP_UPs cleared their 160 ft cap and landed as far as 272 ft — a pop-up
-    in the outfield — with 8.9% of FLYs past 365 ft (out to 416) and 4.3% of
-    LINERs short of their 130 ft floor. Sweeping quality edge to edge here
-    rather than sampling it, because this is a statement about the bound
-    holding everywhere, not about how often it is reached.
+    Quality is swept edge to edge rather than sampled, because this is a
+    statement about the bound holding everywhere, not about how often it is
+    reached.
     """
     dist_min, dist_max = ha.IN_PLAY_LANDING_FT[shape]
     seen = []

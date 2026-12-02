@@ -16,6 +16,7 @@ import pytest
 
 from strikefactor.gameplay import ball_flight, ground_roll, infield_timing
 from strikefactor.gameplay import hit_animation as ha
+from tools import sim
 
 AIRBORNE = ("LINER", "FLY", "POP_UP")
 
@@ -244,18 +245,8 @@ def test_remaining_distance_shrinks_as_the_ball_works_through_its_hops():
 
 # ---- The animation boundary -------------------------------------------------
 
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
-
-
 def _anim(shape, quality=0.85):
-    return ha.HitAnimation(_StubGame(), outcome="IN_PLAY",
+    return ha.HitAnimation(sim.StubGame(), outcome="IN_PLAY",
                            on_complete=lambda: None, quality=quality,
                            batted_ball_type=shape)
 
@@ -270,7 +261,7 @@ def test_the_ball_is_not_braked_while_it_is_in_the_air(monkeypatch):
     # happens to run: near 100 mph the first hop from this landing reaches
     # the wall and caroms, which rightly changes the speed mid-hop. At 90 it
     # stays clear of the wall, so a change in speed can only be friction.
-    anim = ha.HitAnimation(_StubGame(), outcome="IN_PLAY",
+    anim = ha.HitAnimation(sim.StubGame(), outcome="IN_PLAY",
                            on_complete=lambda: None, quality=0.85,
                            batted_ball_type="FLY", ev_mph=90.0)
     anim._init_ball_on_ground()

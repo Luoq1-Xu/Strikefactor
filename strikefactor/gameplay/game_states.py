@@ -1104,8 +1104,8 @@ class SandboxGameplayState(GameState):
         return self._aim_px() if self.aim_on and self._sidebar_shown() else None
 
     def _sync_aim_marker(self):
-        """Hand the crosshair to the field renderer, whose draw_field draws it
-        here and in every frame a pitch draws itself."""
+        """Hand the crosshair to the field renderer, whose draw_field draws
+        it. _initiate_pitch takes it back for the frames a pitch draws."""
         self.game.field_renderer.aim_marker = self._visible_aim_px()
 
     def _refresh_display(self):
@@ -1199,14 +1199,19 @@ class SandboxGameplayState(GameState):
         self.game.pitch_chosen = chosen_pitch
 
         # FIXED AIM: the pitcher throws at the player's spot for this one
-        # pitch. `pitch()` blocks until the pitch is over.
+        # pitch. `pitch()` blocks until the pitch is over, and draws every
+        # frame of it without the crosshair, which is for placing the spot,
+        # not for reading the pitch. It is back the moment the pitch is over.
         self._dragging_aim = False
-        self._sync_aim_marker()   # the aim may have changed since the last frame
         pitcher = self.game.current_pitcher
         aim = (pitcher.aimed_at(self._aim_px()) if self.aim_on
                else contextlib.nullcontext())
-        with aim:
-            pitcher.pitch(self._create_pitch_simulation, chosen_pitch)
+        self.game.field_renderer.aim_marker = None
+        try:
+            with aim:
+                pitcher.pitch(self._create_pitch_simulation, chosen_pitch)
+        finally:
+            self._sync_aim_marker()
         if self.aim_on:
             # A click queued during the follow-through would land on the
             # next frame and move the crosshair the player didn't touch.

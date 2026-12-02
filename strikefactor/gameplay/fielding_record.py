@@ -65,6 +65,9 @@ class FieldingRecord:
     hr_distance_ft: float | None = None
     play_margin_s: float | None = None
     running_result: object | None = None
+    # Every batted ball's distance (`HitAnimation.distance_ft`), where
+    # `hr_distance_ft` is only ever set on a home run.
+    distance_ft: float | None = None
 
     @cached_property
     def times(self):
@@ -228,7 +231,7 @@ class FieldingRecorder:
                 animation.exit_velocity_mph, animation.launch_deg,
                 animation.fielder_role, animation.time_scale, animation.hr_distance_ft,
                 animation.play_timing.margin_s if animation.play_timing is not None else None,
-                animation.running_result)
+                animation.running_result, animation.distance_ft)
             self.frames.clear()
 
     def _append_frame(self, frame):

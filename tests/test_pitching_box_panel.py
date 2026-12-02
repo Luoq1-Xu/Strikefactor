@@ -1,11 +1,8 @@
 """Guards the GameDay pitching box score.
 
-This panel exists because the GAME LOG overlay used to draw pitching lines as a
-fixed 76px strip under the play-by-play — two lines per side, `stats[-2:]` — so
-in any game that went to the bullpen the earlier arms had no screen anywhere
-that could show them. The load-bearing property is therefore *completeness*:
-every arm that appeared gets a row with its whole line, no matter how many arms
-there were or how little room the panel is given.
+The load-bearing property is *completeness*: every arm that appeared gets a row
+with its whole line, however many arms there were or how little room the panel
+is given.
 """
 
 import pygame

@@ -4,19 +4,9 @@ Reported as: the swing replay says the bat was 1.2 inches *over* the ball, and
 the ball is then animated as a fly ball. It was real, and it was not a display
 bug — the replay was the honest half.
 
-`hit_outcome_manager._classify_batted_ball_type` used to be a weighted random
-roll over the four shapes, in which the vertical offset only tilted a Gaussian
-weight and so never fixed the *sign* of the launch. At 1.2 in over the ball it
-drew a FLY 11% of the time and a LINER 30%; measured over recorded play, 14.8%
-of every bat-over-the-ball contact came out airborne and 29.2% of bat-under
-contacts came out grounders.
-
-Its first replacement was a fit on the vertical offset alone
-(`ball_flight.launch_angle_deg`), with a bounded jitter that existed to keep a
-bat over the ball from ever producing a fly ball. The launch angle is now the
-vertical reading of one collision between the bat and the ball
-(`bat_ball_collision`, stamped on the `Contact`), which holds the same
-guarantee with no jitter to bound. What is checked here is that guarantee
+The launch angle is the vertical reading of one collision between the bat and
+the ball (`bat_ball_collision`, stamped on the `Contact`), so a bat over the
+ball can never produce a fly ball. What is checked here is that guarantee
 through the real chain — a swing, a pitch, the sweep — and that nothing
 downstream works the angle out a second time.
 """
@@ -201,6 +191,13 @@ def test_every_shape_is_reachable_from_a_contact_that_can_happen():
     assert reachable == {"GROUNDER", "LINER", "FLY", "POP_UP"}
 
 
+def test_the_launch_angle_bands_classify_the_shape():
+    assert bf.shape_for_launch_angle(9.9) == "GROUNDER"
+    assert bf.shape_for_launch_angle(10.0) == "LINER"
+    assert bf.shape_for_launch_angle(25.0) == "FLY"
+    assert bf.shape_for_launch_angle(50.0) == "POP_UP"
+
+
 def test_one_contact_has_one_launch_angle():
     """Nothing is drawn. The fit this replaced carried a jitter, so the angle
     had to be drawn once and carried, and the animation's fallback drew it
@@ -209,15 +206,6 @@ def test_one_contact_has_one_launch_angle():
     manager = HitOutcomeManager(None, None)
     asked = {manager.launch_angle_deg(got) for _ in range(50)}
     assert asked == {got.launch_deg}
-
-
-def test_the_launch_angle_bands_have_fixed_edges():
-    """Grounder under 10 degrees, liner from 10, fly ball from 25, pop-up
-    from 50."""
-    assert bf.shape_for_launch_angle(9.9) == "GROUNDER"
-    assert bf.shape_for_launch_angle(10.0) == "LINER"
-    assert bf.shape_for_launch_angle(25.0) == "FLY"
-    assert bf.shape_for_launch_angle(50.0) == "POP_UP"
 
 
 # ---- The animation is told, it does not work it out -------------------------

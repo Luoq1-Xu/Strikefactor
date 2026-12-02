@@ -2,11 +2,9 @@
 
 `_render_post_fielding` owns the ball for two different sub-animations: the
 catch hold for a ball taken out of the air, and the throw (or carry) to first
-for a grounder an infielder came up with. It used to tell them apart by the
-outcome's *name* — `classified_outcome == "FLYOUT"` — so a LINEOUT or a POP UP
-fell into the throw-to-first code, and was drawn correctly only because no
-throw had been scheduled for it. The throw exists exactly when
-`_begin_infield_play` ran, so that is what the renderer asks now.
+for a grounder an infielder came up with. The throw exists exactly when
+`_begin_infield_play` ran, so that is what the renderer asks, not the
+outcome's name.
 """
 
 import random
@@ -14,21 +12,12 @@ import random
 import pytest
 
 from strikefactor.gameplay.hit_animation import FIRST_BASE_BAG_POS, HitAnimation
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
+from tools import sim
 
 
 def _anim(shape, launch_deg, ev_mph):
     random.seed(11)
-    anim = HitAnimation(_StubGame(), "IN_PLAY", lambda: None, quality=0.85,
+    anim = HitAnimation(sim.StubGame(), "IN_PLAY", lambda: None, quality=0.85,
                         batted_ball_type=shape, spray_deg=0.0,
                         ev_mph=ev_mph, launch_deg=launch_deg)
     anim.update(1000)

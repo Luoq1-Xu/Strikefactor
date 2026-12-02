@@ -87,12 +87,6 @@ def test_carry_rises_with_exit_velocity(shape):
     assert carries == sorted(carries)
 
 
-# Re-derived when `DRAG_RANGE_ANCHORS` was fitted to a trajectory carrying
-# *lift*. The old bands came off a no-lift integration and ran about 15% short
-# at line-drive angles: a 100 mph fly was pinned at ~365 ft against a real ~400,
-# and a 100 mph line drive at ~241 against a real ~280. Nobody saw it because
-# `hit_animation` clamped every landing into a per-shape range that happened to
-# compensate — see the note over `DRAG_RANGE_ANCHORS`.
 @pytest.mark.parametrize("ev,lo,hi", [
     (90, 330, 375),       # ~352 ft
     (100, 380, 425),      # ~403 ft
@@ -154,14 +148,7 @@ def test_carry_and_hang_time_come_from_the_same_flight():
                                   if b[0] > bf.GROUND_BAND_EDGE_DEG])
 @pytest.mark.parametrize("ev", [80.0, 100.0, 112.0])
 def test_no_cliff_at_an_airborne_band_edge(edge, ev):
-    """A tenth of a degree either side of a band edge is a tenth of a degree.
-
-    The defect this replaced: `carry_distance_ft` and `hang_time_s` took the
-    *shape* and looked up its band's centre, so crossing an edge jumped the
-    flight from one centre to the next. Measured at 100 mph across the
-    LINER/FLY edge that was **116 ft of carry and 2.25 s of hang time**, bought
-    by a small fraction of an inch of bat position.
-    """
+    """A tenth of a degree either side of a band edge is a tenth of a degree."""
     lo, hi = edge - 0.1, edge + 0.1
     assert bf.shape_for_launch_angle(lo) != bf.shape_for_launch_angle(hi), (
         "the two sides of this edge are the same shape; the test is not "
@@ -176,12 +163,7 @@ def test_no_cliff_at_an_airborne_band_edge(edge, ev):
 
 
 def test_a_caller_with_only_a_shape_gets_the_band_centre():
-    """The bridge for legacy callers, and the reason they saw no change.
-
-    `launch_angle_for_shape` is what the per-shape tables used to look up, so
-    anything still passing a shape (the harness, older tests) flies exactly the
-    flight it flew before the angle was carried.
-    """
+    """The bridge for legacy callers, and the reason they saw no change."""
     assert bf.launch_angle_for_shape("LINER") == bf.LAUNCH_ANGLE_DEG["LINER"]
     assert bf.launch_angle_for_shape("FLY") == bf.LAUNCH_ANGLE_DEG["FLY"]
     assert bf.launch_angle_for_shape("POP_UP") == bf.LAUNCH_ANGLE_DEG["POP_UP"]
@@ -229,14 +211,7 @@ def test_height_at_the_carry_is_zero_and_negative_past_it():
 def test_the_apex_anchors_reproduce_the_integrated_flight():
     """`DRAG_APEX_ANCHORS` is fitted to the same drag-and-lift integration as
     `DRAG_RANGE_ANCHORS`, at 100 mph. Pin the apex it gives at a few angles,
-    in feet, and where along the carry it sits.
-
-    The vacuum parabola this replaced gave `R tan(theta) / 4` at half the
-    path: 58 ft at the midpoint for a 100 mph ball at 30 degrees, where the
-    real ball peaks at 89 ft, 58% of the way out. That shape was both the
-    drawn arc and the fence predicate, so every home run drew as a line
-    drive and needed more carry than a real one.
-    """
+    in feet, and where along the carry it sits."""
     # The integrated apex at 100 mph. The model applies the fitted gain to
     # *its own* carry, which is within a few percent of the integration's at
     # each angle (`test_the_drag_anchors_reproduce_their_fitted_carries`), so

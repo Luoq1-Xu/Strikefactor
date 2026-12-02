@@ -10,19 +10,6 @@ That claim rests on three things:
     body has;
   * the barrel arrives at contact at a real MLB bat speed, which is what
     separates a kinematic model from an easing curve.
-
-The load-bearing property, and the one this module was rebuilt for, is
-`test_the_swing_does_not_depend_on_the_pitch`. The previous model took a
-`contact_depth_ft` read off the *pitch's* trajectory and derived the hands, the
-bearing, the tilt, the rotation radius, the eased exponent and therefore the
-entire load pose from it. On a swing 68 ms early that put the hands 5.13 ft
-from a spine they orbit at 1.15, and started the knob four feet behind the
-plate on the wrong side of it; 51 ms late, seven and a half feet toward third
-base. Everything else here guards properties that were wrong in a draft or
-shipped wrong: a barrel that loaded toward the pitcher, a swing whose rotation
-all happened in the last few milliseconds, a bat that dropped below the knees
-at load, a swing modelled as its own finish minus some rotation, and a barrel
-path that plunged vertically and then reversed depth in a sharp V.
 """
 
 import math
@@ -71,13 +58,7 @@ def test_swing_duration_is_the_engines_150ms():
 @pytest.mark.parametrize("hand", HANDS)
 @pytest.mark.parametrize("aim", AIMS)
 def test_the_swing_does_not_depend_on_the_pitch(hand, aim):
-    """Two swings aimed the same way are the same swing, to the bit.
-
-    Trivially true now and the entire point: there is no longer any channel
-    through which the ball can reach the bat. It is asserted over the whole
-    track rather than at contact because what the old model corrupted was the
-    *load* pose — the sweet spot at contact was pinned and looked fine.
-    """
+    """Two swings aimed the same way are the same swing, to the bit."""
     aim = _mirror(aim, hand)
     a = bp.swing(aim, hand).full_track(48)
     b = bp.swing(aim, hand).full_track(48)
@@ -120,13 +101,6 @@ def test_the_load_pose_is_a_constant_of_the_stance(hand):
 
 
 # ---- The bat lies where the player pointed it -------------------------------
-# What used to live here walked the true long axis out of `collision_angled`
-# empirically, because the engine's rectangle and the drawn bat were two
-# objects that had to be checked against each other — and because that
-# rectangle spent the life of the project mirrored across the horizontal, so
-# aiming at a low pitch tilted the barrel *up*. Both the rectangle and the
-# function are gone. This guards the direction, which is the half the sign bug
-# broke.
 
 @pytest.mark.parametrize("hand", HANDS)
 def test_aiming_low_points_the_barrel_low(hand):
@@ -219,11 +193,8 @@ def test_the_on_time_bat_is_near_square_on_a_middle_pitch(hand):
 def test_the_bat_has_the_bearing_the_aim_asks_for(hand, aim):
     """The condition that closes the pose, checked against the bat itself.
 
-    It replaced a pin on the projection of the bat onto a hands-to-cursor line
-    on screen, which held only because the knob was a fixed pixel. The bat's
-    bearing is stated now, and it holds for every aim — including one past the
-    hands' reach, where the barrel falls short of the cursor and the attitude
-    does not change.
+    It holds for every aim, including one past the hands' reach, where the
+    barrel falls short of the cursor and the attitude does not change.
     """
     aim = _mirror(aim, hand)
     s = bp.swing(aim, hand)
@@ -261,8 +232,7 @@ def test_contact_depth_follows_from_the_bearing_and_nothing_caps_it(hand):
 
     So depth is bounded by the bearing's span and the bat's length, which is
     why nothing needs to cap it, and it goes negative where the bat is behind
-    square. The old clamp at zero is gone, and with it the pile of swings met
-    at exactly the plate.
+    square.
     """
     reach = bp.HANDS_TO_SWEET_SPOT_FT * math.sin(
         math.radians(bp.POSE_MEAN_DEG + bp.POSE_SPAN_DEG))
@@ -468,14 +438,8 @@ def test_the_ball_is_met_on_the_way_up_at_the_swing_plane(hand, aim):
 @pytest.mark.parametrize("hand", HANDS)
 @pytest.mark.parametrize("aim", AIMS)
 def test_the_hands_stay_attached_to_a_body(hand, aim):
-    """The regression the hands-first model exists for.
-
-    This test existed while the fault shipped and passed, because it only ever
-    asked about contact within three feet of the plate — where the old orbit
-    solve still had a root. It is parameterised on *aim* now, which is the
-    only thing the swing depends on, so there is no longer an unexplored
-    corner of the input space for the hands to escape into.
-    """
+    """The knob stays within reach of the spine and at a human height through
+    the whole swing, for every aim."""
     s = bp.swing(_mirror(aim, hand), hand)
     for st in s.full_track(48):
         reach = math.hypot(st.knob_ft[0] - s.spine_xy[0],
@@ -577,14 +541,7 @@ def test_the_sweet_spot_is_where_the_engines_cursor_is():
 # ---- Difficulty moved out of the swing --------------------------------------
 
 def test_difficulty_and_swing_type_do_not_reach_the_swings_shape():
-    """A hitter on Hall of Fame swings the same bat as one on Rookie.
-
-    `contact_zone_size` used to scale a rectangle restated in this module, and
-    `swing_type` used to halve its height. Neither is a fact about the swing's
-    *shape*, so both live in `bat_contact` now — which is the module that asks
-    whether the bat and the ball touched, and therefore the only one with an
-    opinion about how close they had to come.
-    """
+    """A hitter on Hall of Fame swings the same bat as one on Rookie."""
     from strikefactor.gameplay import bat_contact as bc
     assert bc.spatial_assist_ft(1.4) > bc.spatial_assist_ft(1.0) > bc.spatial_assist_ft(0.7)
     assert bc.spatial_assist_ft(1.0, power=True) < bc.spatial_assist_ft(1.0)

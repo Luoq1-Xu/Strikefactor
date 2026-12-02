@@ -12,7 +12,6 @@ The model is pure, so these run without a mixer.
 
 import random
 
-import conftest
 import pytest
 
 from strikefactor.engine.contact_audio import (
@@ -25,6 +24,7 @@ from strikefactor.engine.contact_audio import (
     exit_velocity_mph,
     pick_contact_sound,
 )
+from tools import sim
 
 ALL_SAMPLES = {name for name, _, _ in CONTACT_LADDER}
 
@@ -79,7 +79,7 @@ def test_calibration_reproduces_mlb_exit_velocity_quantiles():
     whole distribution goes soft and every ball in play is a little weaker
     than the swing that produced it.
 
-    The quantiles below are `conftest.QUALITY_QUANTILES`, read from the shared
+    The quantiles below are `sim.QUALITY_QUANTILES`, read from the shared
     batter rather than restated — a private copy is how this and the sampler
     came to describe two different hitters before. Do not derive them from a
     uniform sweep of quality: see the warning over EV_CALIBRATION.
@@ -88,7 +88,7 @@ def test_calibration_reproduces_mlb_exit_velocity_quantiles():
     expected_mph = {0.10: 74.0, 0.25: 82.0, 0.50: 91.0, 0.75: 101.0,
                     0.90: 106.0}
     checks = [(quality, expected_mph[p], 4.0)
-              for p, quality in conftest.QUALITY_QUANTILES]
+              for p, quality in sim.QUALITY_QUANTILES]
     for quality, expected, tol in checks:
         mean_ev = sum(exit_velocity_mph(quality, "contact", rng=_fixed_rng(s))
                       for s in range(300)) / 300

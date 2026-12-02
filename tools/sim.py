@@ -20,8 +20,10 @@ Pygame is imported lazily, inside `ball_in_play`, so importing this module
 costs nothing and stays out of the way of the purity tests.
 """
 
+import contextlib
 import os
 import random
+from unittest import mock
 
 # Pure module (real feet and seconds, no pygame), so importing it here keeps
 # this file's promise that importing it costs nothing.
@@ -236,21 +238,36 @@ def realistic_batted_ball(rng):
 # ---- Enough game to build a HitAnimation ----------------------------------
 
 class StubBatter:
+    def __init__(self, handedness="R"):
+        self._handedness = handedness
+
     def get_handedness(self):
-        return "R"
+        return self._handedness
+
+
+class StubSettings:
+    """The one setting a `HitAnimation` reads off the game."""
+
+    def __init__(self, out_probability_modifier=1.0):
+        self._modifier = out_probability_modifier
+
+    def get_difficulty_multipliers(self):
+        return {"out_probability_modifier": self._modifier}
 
 
 class StubGame:
     """A `HitAnimation` reads exactly this much of the game.
 
-    Deliberately without a `settings_manager`: the right answer for a game
-    that has none is the neutral defense, which the `defense=` kwarg's default
-    already says. See `PitchSimulation._defense_profile`.
+    Without a `settings_manager` unless `out_probability_modifier` is given:
+    the right answer for a game that has none is the neutral defense, which
+    the `defense=` kwarg's default already says. See
+    `PitchSimulation._defense_profile`.
     """
 
-    def __init__(self, handedness="R"):
-        self.batter = StubBatter()
-        self.batter.get_handedness = lambda: handedness
+    def __init__(self, handedness="R", out_probability_modifier=None):
+        self.batter = StubBatter(handedness)
+        if out_probability_modifier is not None:
+            self.settings_manager = StubSettings(out_probability_modifier)
 
 
 def init_headless(size=(1280, 720)):
@@ -270,6 +287,15 @@ FRAME_MS = 16
 MAX_PLAY_MS = 30000  # full circuits and live relay/tag sequences can exceed 14 s
 
 
+def play_out(anim, step=FRAME_MS, max_ms=MAX_PLAY_MS):
+    """Step an animation frame by frame until it finishes; returns it."""
+    t = 0
+    while not anim.finished and t < max_ms:
+        t += step
+        anim.update(t)
+    return anim
+
+
 def ball_in_play(seed, quality, shape, spray_deg, profile, handedness="R",
                  launch_deg=None):
     """Run one batted ball to completion and hand back the finished animation.
@@ -281,16 +307,11 @@ def ball_in_play(seed, quality, shape, spray_deg, profile, handedness="R",
     """
     from strikefactor.gameplay.hit_animation import HitAnimation
     random.seed(seed)
-    anim = HitAnimation(StubGame(handedness), outcome="IN_PLAY",
-                        on_complete=lambda: None,
-                        quality=quality, batted_ball_type=shape,
-                        spray_deg=spray_deg, defense=profile,
-                        launch_deg=launch_deg)
-    t = 0
-    while not anim.finished and t < MAX_PLAY_MS:
-        t += FRAME_MS
-        anim.update(t)
-    return anim
+    return play_out(HitAnimation(StubGame(handedness), outcome="IN_PLAY",
+                                 on_complete=lambda: None,
+                                 quality=quality, batted_ball_type=shape,
+                                 spray_deg=spray_deg, defense=profile,
+                                 launch_deg=launch_deg))
 
 
 # ---- Sweeps, memoized and extending ---------------------------------------
@@ -339,22 +360,55 @@ def _launch_in_band(rng, shape):
     return ball_flight.launch_angle_for_shape(shape)
 
 
-def sweep(profile, n, seed=4242, shape=None, handedness="R"):
-    """`n` balls in play against one defense, memoized and prefix-served."""
-    key = (profile, seed, shape, handedness)
+def _forcing_misplays(kind):
+    """Make every misplay roll come up `kind` (or leave the roll alone).
+
+    A misplay is a few percent of plays, so a sample has to be hundreds of
+    plays long before it contains a handful, and which handful depends on the
+    seed. Forcing the roll makes every ball a fielder reaches a misplay of the
+    kind asked for. A ball in the air can only be muffed and a ball on the
+    ground cannot be, so the roll is left clean where `kind` does not apply.
+    """
+    if kind is None:
+        return contextlib.nullcontext()
+    from strikefactor.gameplay import defense
+
+    def roll(profile, rng, ranging_ft=0.0, ev_mph=None, is_charging=False,
+             in_air=False):
+        return kind if in_air == (kind == "MUFF") else None
+
+    return mock.patch.object(defense, "roll_misplay", roll)
+
+
+def sweep(profile, n, seed=4242, shape=None, handedness="R", misplay=None):
+    """`n` balls in play against one defense, memoized and prefix-served.
+
+    `misplay` forces every misplay roll to "BOBBLE", "THROUGH" or "MUFF"; see
+    `_forcing_misplays`. It is part of the cache key, so a forced sample and a
+    natural one never mix.
+    """
+    key = (profile, seed, shape, handedness, misplay)
     plays, rng = _PLAY_CACHE.get(key) or ([], random.Random(seed))
-    for i in range(len(plays), n):
-        q, launch, drawn_shape = realistic_contact(rng)
-        if shape is not None:
-            # A forced shape still needs an angle *inside that band*, or the
-            # animation falls back to the band's centre and the sweep stops
-            # exercising the continuous flight model. Redrawn until it lands
-            # there rather than clamped, so the within-band distribution is the
-            # real one.
-            drawn_shape, launch = shape, _launch_in_band(rng, shape)
-            q = realistic_quality(rng, shape)
-        deg = realistic_spray(rng)
-        plays.append(ball_in_play(i, q, drawn_shape, deg, profile, handedness,
-                                  launch_deg=launch))
+    # `ball_in_play` reseeds the global RNG for every play. Put it back, so
+    # what a caller draws next is the same whether this call simulated the
+    # plays or found them cached.
+    caller_state = random.getstate()
+    try:
+        with _forcing_misplays(misplay):
+            for i in range(len(plays), n):
+                q, launch, drawn_shape = realistic_contact(rng)
+                if shape is not None:
+                    # A forced shape still needs an angle *inside that band*,
+                    # or the animation falls back to the band's centre and the
+                    # sweep stops exercising the continuous flight model.
+                    # Redrawn until it lands there rather than clamped, so the
+                    # within-band distribution is the real one.
+                    drawn_shape, launch = shape, _launch_in_band(rng, shape)
+                    q = realistic_quality(rng, shape)
+                deg = realistic_spray(rng)
+                plays.append(ball_in_play(i, q, drawn_shape, deg, profile,
+                                          handedness, launch_deg=launch))
+    finally:
+        random.setstate(caller_state)
     _PLAY_CACHE[key] = (plays, rng)
     return plays[:n]

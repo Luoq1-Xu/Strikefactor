@@ -1,11 +1,4 @@
-"""The batted-ball columns (schema v7), and what makes them falsifiable.
-
-Before v7 the database could not tell a ground ball from a fly ball. Every
-aggregate that wanted "GB BABIP" or "how often is a fielded grounder beaten
-out" had to infer the type from `outcome`, which is circular — the outcome
-is what the fielding model produced, so checking the model against it only
-ever confirmed the model.
-"""
+"""The batted-ball columns (schema v7), and what makes them falsifiable."""
 
 import sqlite3
 import tempfile
@@ -14,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from strikefactor.data.pitch_database import SCHEMA_VERSION, PitchDB
+from tools import sim
 
 NEW_COLUMNS = ("batted_ball_type", "fielder_role", "play_margin_s")
 
@@ -35,8 +29,8 @@ def test_a_fresh_database_has_the_batted_ball_columns(db_path):
 
 
 def test_migrating_an_older_database_keeps_its_rows(db_path):
-    """The recipe in CLAUDE.md, exercised: an ALTER TABLE migration must
-    add the columns without touching what is already recorded."""
+    """An ALTER TABLE migration must add the columns without touching what is
+    already recorded."""
     conn = sqlite3.connect(db_path)
     conn.executescript(PitchDB.SCHEMA)
     for col in NEW_COLUMNS:
@@ -85,32 +79,12 @@ def test_the_new_columns_round_trip(db_path):
 
 # ---- What the columns have to mean ----------------------------------------
 
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubSettings:
-    def get_difficulty_multipliers(self):
-        return {"out_probability_modifier": 1.0}
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
-        self.settings_manager = _StubSettings()
-
-
 def _play(shape, quality=0.8):
     from strikefactor.gameplay.hit_animation import HitAnimation
 
-    anim = HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    anim = HitAnimation(sim.StubGame(out_probability_modifier=1.0), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=quality, batted_ball_type=shape)
-    t = 0
-    while not anim.finished and t < 25000:
-        t += 16
-        anim.update(t)
-    return anim
+    return sim.play_out(anim, max_ms=25000)
 
 
 def test_fielder_role_is_only_set_when_somebody_fielded_it():
@@ -120,7 +94,7 @@ def test_fielder_role_is_only_set_when_somebody_fielded_it():
     fielding aggregate must not count."""
     from strikefactor.gameplay.hit_animation import HitAnimation
 
-    fresh = HitAnimation(_StubGame(), outcome="IN_PLAY",
+    fresh = HitAnimation(sim.StubGame(out_probability_modifier=1.0), outcome="IN_PLAY",
                          on_complete=lambda: None, quality=0.8,
                          batted_ball_type="GROUNDER")
     assert fresh._primary_role is not None      # routing is already assigned
@@ -130,6 +104,7 @@ def test_fielder_role_is_only_set_when_somebody_fielded_it():
     assert finished.fielder_role is not None
 
 
+@pytest.mark.slow
 def test_a_play_with_no_race_reports_no_margin():
     """NULL rather than 0.0. A ball nobody raced for has no margin, and
     recording a zero would put a spike at dead-even in a distribution whose
@@ -380,28 +355,26 @@ def test_the_base_race_margin_round_trips(db_path):
         db.close()
 
 
+@pytest.mark.slow
 def test_each_race_lands_in_its_own_margin():
     """A ball that got past the infield carries its base race; one fielded in
     the infield carries the throw to first; a ball caught in the air carries
     neither. Before v11 the base race was computed and then dropped, so no
     double or triple ever had a margin."""
-    import random
-
     from strikefactor import outcomes
     from strikefactor.gameplay.hit_animation import HitAnimation
 
-    base_races = extra_base_hits = 0
-    for seed in range(80):
-        random.seed(seed)
-        shape = ("LINER", "FLY", "GROUNDER")[seed % 3]
+    def played(shape, launch, ev_mph, spray_deg):
+        anim = HitAnimation(sim.StubGame(out_probability_modifier=1.0), "IN_PLAY", lambda: None, quality=0.85,
+                            batted_ball_type=shape, spray_deg=spray_deg,
+                            ev_mph=ev_mph, launch_deg=launch)
+        return sim.play_out(anim, max_ms=25000)
+
+    base_races = 0
+    for i in range(80):
+        shape = ("LINER", "FLY", "GROUNDER")[i % 3]
         launch = {"LINER": 16.0, "FLY": 28.0, "GROUNDER": 4.0}[shape]
-        anim = HitAnimation(_StubGame(), "IN_PLAY", lambda: None, quality=0.85,
-                            batted_ball_type=shape, spray_deg=-30.0 + 1.5 * (seed % 40),
-                            ev_mph=88.0 + (seed % 7) * 3.0, launch_deg=launch)
-        t = 0
-        while not anim.finished and t < 25000:
-            t += 16
-            anim.update(t)
+        anim = played(shape, launch, 88.0 + (i % 7) * 3.0, -30.0 + 1.5 * (i % 40))
         result = anim.classified_outcome
         if anim.play_timing is not None:
             assert anim.extra_base_margin_s is None, "one play, one race"
@@ -410,5 +383,13 @@ def test_each_race_lands_in_its_own_margin():
         else:
             assert isinstance(anim.extra_base_margin_s, float), result
             base_races += 1
-            extra_base_hits += result in (outcomes.DOUBLE, outcomes.TRIPLE)
-    assert base_races >= 5 and extra_base_hits >= 1, (base_races, extra_base_hits)
+    assert base_races >= 5, base_races
+
+    # A hard liner down the line is a double nearly every time, so the margin
+    # a double has to carry does not wait on the mix above producing one:
+    # doubles are about one play in a hundred of it.
+    down_the_line = [played("LINER", 14.0, 106.0, 38.0) for _ in range(6)]
+    for anim in down_the_line:
+        assert isinstance(anim.extra_base_margin_s, float)
+    assert any(anim.classified_outcome in (outcomes.DOUBLE, outcomes.TRIPLE)
+               for anim in down_the_line)

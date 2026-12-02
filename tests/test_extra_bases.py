@@ -3,13 +3,6 @@
 The same race as `infield_timing`, one base over, and per the recorded data
 the larger of the two distortions: doubles ran at 0.96 per single against an
 MLB 0.32, and triples at 7-8% of hits against ~1%.
-
-What it replaced was `RETRIEVE_TIME_SINGLE_MAX_MS = 2800` /
-`..._DOUBLE_MAX_MS = 4200` — animated milliseconds from landing to pickup,
-against two fixed thresholds. Two things were wrong with that and both are
-guarded here: it could see how *long* the fielder took but not where they
-ended up, and it lived on the presentation clock, so unifying that clock
-moved triples from 8% of hits to 23% without anyone touching a constant.
 """
 
 import random

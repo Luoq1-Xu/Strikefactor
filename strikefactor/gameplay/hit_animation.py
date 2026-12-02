@@ -1868,9 +1868,13 @@ class HitAnimation:
         self._retirements = {}
         # A fielder's first touch of a fly ball, and the retouch each runner
         # who was off his base at that instant owes if it is caught
-        # (`tag_up`). Empty unless Manual let a runner leave in flight.
+        # (`tag_up`). A runner still on his lead is off his base.
         self._first_touch_s = None
         self._duties = {}
+        # When a fair ball still in the air could no longer be caught
+        # (`_read_the_drop`), and the runners that read sent on their way.
+        self._drop_read_s = None
+        self._read_sent = set()
         self._appeal_cover_role = None
         self._appeal_play = False  # physical appeal continuing after the apparent third out
         self._direct_first_timing = None
@@ -2146,7 +2150,8 @@ class HitAnimation:
         self.runner = None if outcome == "FOUL" else runner_motion.BatterRun(
             infield_timing.home_to_first_s(self._runner_handedness,
                                           self._runner_sprint_fts(),
-                                          self._runner_difficulty_offset_s))
+                                          self._runner_difficulty_offset_s),
+            runner_motion.batters_box_ft(self._runner_handedness))
         if self.runner is not None:
             self._circuits["B"] = runner_motion.CircuitRun(self.runner, self._runner_sprint_fts(),
                                                           run_through_first=self.shape == "GROUNDER")
@@ -2157,7 +2162,8 @@ class HitAnimation:
             # follow it are written against one; this one never leaves home.
             # League speed rather than `_runner_sprint_fts`, which draws one.
             self._circuits["B"] = runner_motion.CircuitRun(
-                None, infield_timing.SPRINT_SPEED_LEAGUE_FTS, target_base=0)
+                None, infield_timing.SPRINT_SPEED_LEAGUE_FTS, target_base=0,
+                box_ft=runner_motion.batters_box_ft(self._runner_handedness))
         # Occupied bases remain visible on fouls too. Only live fair balls
         # send these runners; a foul leaves them holding their starting bags.
         if initial_bases is None:
@@ -2168,13 +2174,23 @@ class HitAnimation:
             self._live_running = True  # capture exact contacts before a possible third-out catch
         for base in initial_bases:
             self._circuits[str(base)] = runner_motion.CircuitRun(
-                None, infield_timing.SPRINT_SPEED_LEAGUE_FTS, start_base=base)
+                None, infield_timing.SPRINT_SPEED_LEAGUE_FTS, start_base=base,
+                lead_ft=runner_motion.LEAD_FT[base])
             if fair_ball and (self.shape == "GROUNDER" or self._two_outs):
                 # With two outs, a catch ends the inning: run on contact
                 # instead of waiting to tag. Ground balls also send runners.
                 # Their physical contacts are later scored from the same
                 # routes; a catch or force third out cancels resulting runs.
                 self._circuits[str(base)].commit_next(0.20)
+            elif not fair_ball:
+                # A foul: back to the bag, because the ball is dead or, if it
+                # is caught, to tag up.
+                self._circuits[str(base)].return_from_lead()
+            # A fair ball in the air with fewer than two out: he holds his
+            # lead. He goes from it once he reads that the ball will fall in
+            # (`_read_the_drop`) or it does, and heads back once a fielder
+            # has it (`_return_idle_leads`). Manual's Retreat takes him back
+            # sooner, and until he is back a catch can double him off.
         if outcome == "HOME RUN":
             self._live_running = True
             crossing = self._path_fraction_at_wall(1.0)
@@ -2282,6 +2298,27 @@ class HitAnimation:
         if self.flight_path is None:
             return _lerp(HOME, self._hit_end, progress)
         return _to_screen(*self.flight_path.point_ft(progress))
+
+    @property
+    def distance_ft(self):
+        """How far this ball was hit, in real feet from home plate, or None.
+
+        Statcast's convention. An airborne ball answers with the end of
+        `flight_path`: where it comes down, or where a ball off the wall or
+        over it *would* have. A home run answers with `hr_distance_ft`, which
+        is that same point, so the review's number and the one drawn on the
+        field cannot differ. A grounder answers with its first bounce
+        (`ball_flight.first_bounce_distance_ft`), not with how far it rolled —
+        the end of its path is where it stops, which is a different question.
+        """
+        if self.hr_distance_ft is not None:
+            return self.hr_distance_ft
+        if self.flight_path is None:
+            return None
+        if self.shape == "GROUNDER":
+            return round(ball_flight.first_bounce_distance_ft(
+                self.launch_deg, self.exit_velocity_mph))
+        return round(math.hypot(*self.flight_path.endpoint_ft))
 
     # ---- Setup ----------------------------------------------------------
 
@@ -4503,6 +4540,7 @@ class HitAnimation:
         catcher = self.fielders[catcher_role]
         self.extra_base_margin_s = None  # a forecast is not a played extra-base race
         now_s = self._elapsed / (1000.0 * self.time_scale)
+        self._return_idle_leads(now_s)  # before anything reads an arrival
         self._circuits["B"].run_through_first = self.shape == "GROUNDER"
         self._advance_forced_runners(now_s)
         self._fielded_at_ms = self._elapsed
@@ -4596,6 +4634,52 @@ class HitAnimation:
         return (self.shape != "GROUNDER" and self.outcome in ("IN_PLAY", outcomes.HOME_RUN)
                 and self._ball_pos is None and not self._secured and self._hr_confirmed_s is None)
 
+    def _read_the_drop(self, now_s):
+        """Note the moment a fair ball in the air can no longer be caught.
+
+        This is what a runner holding his lead watches for. On a line drive
+        into the outfield he cannot wait for the bounce, because it lands
+        two seconds out and a quick pickup then forces him at second.
+
+        It is asked of the catch check's own conditions: the same fielders,
+        range caps and glove height. Each fielder is credited with going
+        straight at the ball at top speed from where he stands, with no
+        acceleration and with the catch's grace, so the read only errs
+        toward "still catchable" and a runner waits rather than guess.
+        Latched: once nobody can get there, nobody will.
+        """
+        if (self._drop_read_s is not None or self.outcome != "IN_PLAY" or self._two_outs
+                or not self._ball_airborne() or len(self._circuits) < 2):
+            return
+        progress = self._flight_path_fraction(min(1.0, self._elapsed / max(1e-9, self.duration_ms)))
+        reach_ft = INTERCEPT_REACH_PX / FT_TO_PX_Y  # the deeper axis: the generous reading
+        grace_ms = self._anim_ms(INTERCEPT_GRACE_S)
+        fielders = [self.fielders[role] for role in self._eligible_intercept_pool()
+                    if role != self._cover_role
+                    and not (self._chases_in_flight(role) and role != self._primary_role)]
+        samples = 40
+        for i in range(samples + 1):
+            p = progress + (1.0 - progress) * i / samples
+            if self._flight_height_ft(p) > GLOVE_REACH_FT:
+                continue
+            point = self._flight_ground_point(p)
+            ball_ms = self._flight_time_fraction(p) * self.duration_ms
+            for f in fielders:
+                if self._range_ft(f, point) > self._max_intercept_dist(f):
+                    continue
+                run_ft = max(0.0, _ft_dist(point[0] - f.pos[0], point[1] - f.pos[1]) - reach_ft)
+                arrive_ms = (max(self._elapsed, f.reaction_delay_ms)
+                             + self._anim_ms(run_ft / max(0.1, f.base_max_speed)))
+                if arrive_ms <= ball_ms + grace_ms:
+                    return
+        self._drop_read_s = now_s
+        self._running_events.append(RunningEvent(now_s, "DROP READ"))
+
+    def _drop_seen(self, now_s):
+        """Have the runners seen that the ball in the air will fall in?"""
+        return (self._drop_read_s is not None and self._ball_airborne()
+                and now_s >= self._drop_read_s + runner_motion.DROP_READ_REACTION_S)
+
     def _owes_retouch(self, rid, now_s):
         """Is this runner still short of the retouch a catch requires of him?
 
@@ -4678,16 +4762,22 @@ class HitAnimation:
         for optional running. They cannot leave the batter's required bag
         occupied. Work from the lead runner back, preserving all played motion.
         """
+        # A ball read to fall in will force him the moment it lands, so he
+        # goes now; the force itself does not take hold until it does.
+        seen = self._drop_seen(now_s)
         if (self.outcome != "IN_PLAY" or self._inning_end_s is not None or len(self._circuits) < 2
-                or (self.shape != "GROUNDER" and self._ball_pos is None and not self._secured)):
+                or (self.shape != "GROUNDER" and self._ball_pos is None and not self._secured and not seen)):
             return
         for rid, route in sorted(self._circuits.items(), key=lambda pair: pair[1].start_base, reverse=True):
             if rid == "B":
                 continue
-            required = self._force_base(rid, now_s)
+            required = (force_play.forced_base(rid, self._circuits, now_s) if self._ball_airborne()
+                        else self._force_base(rid, now_s))
             if required is None or route.target_base >= required:
                 continue
             decision = (rid, route.target_base)
+            if self._ball_airborne():
+                self._read_sent.add(rid)
             if route.returning:
                 route.resume_to(required, now_s)
             else:
@@ -4961,6 +5051,7 @@ class HitAnimation:
             return False
         rid = self.baserunning.runner_id
         self._running_events.append(RunningEvent(now_s, "SEND", rid, base))
+        self._read_sent.discard(rid)  # the player's risk from here
         route = self._circuits[rid]
         if route.returning:
             route.resume_to(base, now_s)
@@ -5043,7 +5134,9 @@ class HitAnimation:
         # With fewer than two outs, existing runners wait on airborne balls.
         # With two, keep running/rounding until the ball lands or is caught;
         # there is no tag-up to preserve when a catch ends the inning.
-        grounded = self.shape == "GROUNDER" or self._ball_pos is not None or self._secured
+        # A ball read to fall in is run on as though it already had.
+        grounded = (self.shape == "GROUNDER" or self._ball_pos is not None or self._secured
+                    or self._drop_seen(now_s))
         two_out_flight = self._two_outs and not grounded
         caught = self._secured_in_flight and self.shape != "GROUNDER"
         # In Manual the player may send the controlled runner at any time,
@@ -5052,7 +5145,8 @@ class HitAnimation:
         eligible = [(rid, r) for rid, r in self._circuits.items()
                     if (rid == "B" or grounded or two_out_flight
                         or self.baserunning.can_override(rid)) and r.target_base < 4
-                    and now_s >= r.arrival_s - 0.45 and r.stopped_at_s is None
+                    and (now_s >= r.arrival_s - 0.45 or r.on_lead(now_s))
+                    and r.stopped_at_s is None
                     and not r.returning
                     and not (rid == "B" and self._force_turn and r.target_base == 1
                              and now_s < max(self.runner_first_s,
@@ -5085,7 +5179,8 @@ class HitAnimation:
             decision_s = now_s + TAG_UP_REACTION_S if caught else now_s
             if caught and self.baserunning.can_override(rid):
                 decision_s = max(now_s, self.baserunning.opened_s)
-            preview = route.preview_next(decision_s)
+            # After a catch a runner still off his lead goes by way of his bag.
+            preview = route.preview_next(decision_s, retouch=caught)
             runner_s = preview.arrival_s
             released = bool(self._return_legs and now_s >= self._return_legs[0].release_s)
             if released and nxt == self._return_base:
@@ -5124,6 +5219,8 @@ class HitAnimation:
             if not blocked and not tag_threat and (safe or manual):
                 if manual:
                     self.baserunning.commit(rid, nxt, decision_s)
+                elif rid != "B" and self._ball_airborne():
+                    self._read_sent.add(rid)
                 self._run_decisions.add(decision_key)
                 self._circuits[rid] = preview
                 self._live_running = True
@@ -5171,6 +5268,7 @@ class HitAnimation:
     def _begin_return_play(self):
         """The retrieved ball is live: route a receiver and an optional relay."""
         now_s = self._elapsed / (1000*self.time_scale)
+        self._return_idle_leads(now_s)  # before anything reads an arrival
         self._live_running = True
         point = _to_field_ft(self.fielders[self._primary_role].pos)
         # Freeze the ordinary defense to each base before the chosen throw
@@ -5538,7 +5636,8 @@ class HitAnimation:
 
         If it is caught he can be doubled off there, so once his departure
         is visible the nearest free infielder for that base goes to it.
-        Only Manual sends a runner in flight with fewer than two out.
+        With fewer than two out a runner leaves in flight only when Manual
+        sends him or the read says the ball will fall in (`_read_the_drop`).
         """
         if self._appeal_cover_role is not None or self._two_outs or not self._ball_airborne():
             return
@@ -6121,6 +6220,7 @@ class HitAnimation:
                     tuple(e for e in self._running_events if e.time_s <= self._inning_end_s),
                     first_touch_s=self._first_touch_s)
             elif len(self._circuits) > 1:
+                self._recall_misread(self._runner_stop_s)
                 self._claim_retouches(self._first_touch_s)
                 self._begin_return_play()
 
@@ -6133,15 +6233,52 @@ class HitAnimation:
         # diamond after a 2B catch).
         self._stand_down_non_primary(keep_at_bag=(self.shape == "GROUNDER"))
 
+    def _return_idle_leads(self, now_s):
+        """Send back to his bag every runner still standing on his lead.
+
+        On a fair ball in the air he holds his lead, so he can go if it
+        drops or get back if it is caught. Once a fielder has the ball there
+        is nothing left to wait for, so a runner who has not gone heads back
+        after the usual reaction. Off a catch this return is his retouch
+        (`tag_up`). He can still break for the next base: `commit_next`
+        turns him round from wherever he is.
+        """
+        start_s = now_s + runner_motion.LEAD_RETURN_REACTION_S
+        for route in self._circuits.values():
+            if route.stopped_at_s is None:
+                route.return_from_lead(start_s)
+
+    def _recall_misread(self, now_s):
+        """Turn back a runner the read sent, when the ball is caught after all.
+
+        The read is cautious, so this is rare. He was not the player's send
+        and nobody else will bring him back, so he goes at once, retracing
+        the bases he passed as Retreat would.
+        """
+        start_s = now_s + runner_motion.LEAD_RETURN_REACTION_S
+        for rid in sorted(self._read_sent):
+            route = self._circuits[rid]
+            if (route.stopped_at_s is None and not route.returning
+                    and tag_up.can_correct(rid, self._circuits, start_s)):
+                route.retrace_to(route.start_base, start_s)
+                self._running_events.append(RunningEvent(start_s, "RETURN", rid, route.start_base))
+
     def _claim_retouches(self, touch_s):
         """Name every runner who was off his base when the catch was touched.
 
-        Nothing moves here. Forward commands remain explicit risks. Only
-        the player's Retreat starts a correction; the warning is not an out.
+        Nothing moves here. A runner who was only holding his lead goes
+        back as the return play begins (`_return_idle_leads`). One the
+        player sent is an explicit risk: only the player's Retreat starts
+        his correction, and the warning is not an out.
         """
         self._duties = tag_up.duties(self._circuits, touch_s)
         for rid, duty in sorted(self._duties.items()):
-            self._running_events.append(RunningEvent(touch_s, "LEFT EARLY", rid, duty.base))
+            # A runner still on his lead, or on his way back from it, owes
+            # the retouch like anyone else off his bag. He left early only
+            # if he had set off for the next base.
+            route = self._circuits[rid]
+            if any(p.base > route.start_base and p.start_s <= touch_s for p in route.pieces):
+                self._running_events.append(RunningEvent(touch_s, "LEFT EARLY", rid, duty.base))
 
     def _render_post_fielding(self, elapsed):
         """Ball rendering during the post-catch sub-animation.
@@ -6211,7 +6348,9 @@ class HitAnimation:
             if route.returning:
                 route.resume_to(route.base_at(now_s) + 1, now_s)
             while route.target_base < 4:
-                route.commit_next(max(now_s, route.arrival_s - 0.45))
+                # Off his lead there is no arrival to round from; he goes now.
+                route.commit_next(now_s if route.on_lead(now_s)
+                                  else max(now_s, route.arrival_s - 0.45))
 
     def update(self, current_time):
         if self.start_time is None:
@@ -6305,7 +6444,11 @@ class HitAnimation:
         if self.outcome == "FOUL":
             self._contain_foul_fielders()
         self._continue_infield_running(self._elapsed / (1000*self.time_scale))
+        self._read_the_drop(self._elapsed / (1000*self.time_scale))
         self._advance_runners(self._elapsed / (1000*self.time_scale))
+        if self._secured:
+            # Whatever play the ball is in, nobody is left on his lead.
+            self._return_idle_leads(self._elapsed / (1000*self.time_scale))
 
         # Finishing rules:
         #   * Ball secured in flight (FLYOUT/GROUNDOUT branch): the
@@ -6921,7 +7064,8 @@ class HitAnimation:
         base = route.base_at(now_s)
         state = ("out" if out_s is not None and motion_s >= out_s
                  else "holding" if now_s >= route.arrival_s and base != 4
-                 else "returning" if route.returning
+                 else "leading" if route.on_lead(now_s) and not route.pieces
+                 else "returning" if route.returning or route.on_lead(now_s)
                  else "scored" if base == 4
                  else "sliding" if now_s >= route.arrival_s - 0.25 and route.target_base > 1 else "running")
         # Retiring the batter ends legal movement at the original out time.

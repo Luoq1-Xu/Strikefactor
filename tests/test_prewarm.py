@@ -7,7 +7,6 @@ can't race a real ``get_umpire_model()`` call into loading the SVC twice.
 """
 
 import threading
-import time
 
 import pytest
 
@@ -22,14 +21,18 @@ def _reset_prewarm_thread():
     prewarm._prewarm_thread = None
 
 
-def test_prewarm_does_not_block_caller():
-    start = time.perf_counter()
-    thread = prewarm.prewarm_gameplay()
-    elapsed_ms = (time.perf_counter() - start) * 1000
+def test_prewarm_does_not_block_caller(monkeypatch):
+    """The load is held open, so returning at all means it ran elsewhere."""
+    release = threading.Event()
+    monkeypatch.setattr(prewarm, "_load_gameplay_modules",
+                        lambda: release.wait(timeout=30))
 
-    # Spawning a thread is microseconds; the load itself is ~700 ms. Anything
-    # near the latter means the work landed on the calling thread.
-    assert elapsed_ms < 100, f"prewarm blocked the caller for {elapsed_ms:.0f} ms"
+    thread = prewarm.prewarm_gameplay()
+    try:
+        assert thread is not threading.current_thread()
+        assert thread.is_alive(), "the load finished before the caller got back"
+    finally:
+        release.set()
     thread.join(timeout=30)
     assert not thread.is_alive()
 

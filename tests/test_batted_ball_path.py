@@ -4,25 +4,7 @@ import pytest
 
 from strikefactor.gameplay import batted_ball_path as path_model
 from strikefactor.gameplay import hit_animation as ha
-
-
-class _StubBatter:
-    def __init__(self, hand="R"):
-        self.hand = hand
-
-    def get_handedness(self):
-        return self.hand
-
-
-class _StubSettings:
-    def get_difficulty_multipliers(self):
-        return {"out_probability_modifier": 1.0}
-
-
-class _StubGame:
-    def __init__(self, hand="R"):
-        self.batter = _StubBatter(hand)
-        self.settings_manager = _StubSettings()
+from tools import sim
 
 
 def test_zero_curve_is_the_old_straight_path():
@@ -54,7 +36,7 @@ def test_live_animation_uses_one_curved_path_for_shadow_and_landing(monkeypatch)
     nominal = ha._to_screen(0.0, 220.0)
     monkeypatch.setattr(ha, "_pick_hit_landing", lambda *a, **k: nominal)
     anim = ha.HitAnimation(
-        _StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+        sim.StubGame(out_probability_modifier=1.0), outcome="IN_PLAY", on_complete=lambda: None,
         quality=0.8, batted_ball_type="LINER", spray_deg=0.0,
         timing_turn_deg=12.0,
     )
@@ -73,7 +55,7 @@ def test_curve_cannot_turn_a_fair_ball_foul(monkeypatch):
     nominal = ha._polar_point_ft(math.radians(134.0), 250.0)
     monkeypatch.setattr(ha, "_pick_hit_landing", lambda *a, **k: nominal)
     anim = ha.HitAnimation(
-        _StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+        sim.StubGame(out_probability_modifier=1.0), outcome="IN_PLAY", on_complete=lambda: None,
         quality=0.8, batted_ball_type="LINER", spray_deg=44.0,
         timing_turn_deg=20.0,
     )

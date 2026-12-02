@@ -152,7 +152,13 @@ def _sandbox(pitcher, aim_on, aim_ft=(0.5, 1.8)):
     state.aim_on = aim_on
     state.aim_ft = aim_ft
     state.thrown = _Thrown()
-    state._create_pitch_simulation = state.thrown
+
+    def throw(*args):
+        # What every frame of the pitch would draw.
+        state.thrown.aim_marker = game.field_renderer.aim_marker
+        state.thrown(*args)
+
+    state._create_pitch_simulation = throw
     return state
 
 
@@ -163,7 +169,29 @@ def test_a_sandbox_pitch_with_the_aim_on_goes_to_the_spot(display):
     assert state.thrown.target == state._aim_px()
     assert pitcher.last_intent.aimed_by == 'player'
     assert pitcher._aim_override is None, "the override outlived the pitch"
-    # Set as the pitch starts, not only by the last frame drawn before it.
+
+
+def test_the_crosshair_is_off_the_field_while_the_pitch_is_thrown(display):
+    """Set by the last frame before the pitch, gone for every frame of it,
+    back on the spot once it is over."""
+    pitcher = _roster()[0]
+    state = _sandbox(pitcher, aim_on=True)
+    state.game.field_renderer.aim_marker = state._aim_px()
+    state._initiate_pitch()
+    assert state.thrown.aim_marker is None
+    assert state.game.field_renderer.aim_marker == state._aim_px()
+
+
+def test_the_crosshair_comes_back_after_a_pitch_that_raises(display):
+    pitcher = _roster()[0]
+    state = _sandbox(pitcher, aim_on=True)
+
+    def broken(*args):
+        raise RuntimeError("the pitch fell over")
+
+    state._create_pitch_simulation = broken
+    with pytest.raises(RuntimeError):
+        state._initiate_pitch()
     assert state.game.field_renderer.aim_marker == state._aim_px()
 
 
@@ -194,8 +222,7 @@ def test_only_a_player_aimed_pitch_skips_the_drift_and_the_ai_update(intent, aim
 # ---- The crosshair -------------------------------------------------------------
 
 def test_the_crosshair_is_drawn_by_the_field_only_when_set():
-    """draw_field is what every frame of a pitch draws, so the crosshair is
-    there in flight too. It shows even with the zone hidden."""
+    """The crosshair shows even with the zone hidden."""
     surface = pygame.Surface((1280, 720))
     renderer = FieldRenderer(surface)
     renderer.show_bases = False

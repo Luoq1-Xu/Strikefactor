@@ -1,13 +1,10 @@
 """One collision, one exit direction.
 
-The ball's horizontal and vertical directions used to come from two models
-that could not see each other: `spray` read the bat's bearing through a remap,
-and `ball_flight` read the vertical offset through a fit. They are one vector
-in a real collision, and what is guarded here is that they are one vector in
-this one — and that it points where a bat and a ball would actually send it.
-
-Every directional claim is made for both hands (CLAUDE.md, rule 9), and every
-guarantee is asserted on a stated case rather than a sample (rule 10).
+The ball's horizontal and vertical directions are one vector in a real
+collision. What is guarded here is that they are one vector in this one, and
+that it points where a bat and a ball would actually send it. Every directional
+claim is made for both hands, and every guarantee is asserted on a stated case
+rather than a sample.
 """
 
 import inspect

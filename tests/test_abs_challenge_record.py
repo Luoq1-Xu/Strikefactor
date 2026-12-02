@@ -1,22 +1,16 @@
 """What gets recorded about a pitch after its row is written.
 
-The pitch's DB row is written 0.7 s after the call, while the 1.8 s ABS
-challenge window is still open, and the challenge key is only read once the
-pitch loop has returned. So a verdict can only ever arrive *after* the row
-exists. It used to be read at write time, off flags nothing could have set yet:
-every one of 3,916 recorded rows said "not challenged", and an overturned call
-left the umpire's call in `outcome` and a walk or strikeout it had reversed
-still closing its at-bat. The verdict now amends the row, and the at-bat with
+The row is written while the ABS challenge window is still open, so a verdict
+can only arrive after the row exists: it amends the row, and the at-bat with
 it, in one transaction.
 
-Rolling the game back for an overturn had the same ordering problem in memory:
-the snapshot is taken at the call, so restoring it also undid what the
-finished pitch had recorded about itself — its place in the pitch history, the
+Rolling the game back for an overturn has the same ordering problem in memory.
+The snapshot is taken at the call, so restoring it must not undo what the
+finished pitch recorded about itself: its place in the pitch history, the
 pitch count, and the AI's state.
 """
 
 import copy
-import random
 from types import SimpleNamespace
 
 import pytest
@@ -330,20 +324,17 @@ def test_finalizing_a_ball_that_got_through_carries_its_base_race():
         settings_manager = SimpleNamespace(
             get_difficulty_multipliers=lambda: {"out_probability_modifier": 1.0})
 
-    for seed in range(40):
-        random.seed(seed)
-        anim = HitAnimation(_Game(), "IN_PLAY", lambda: None, quality=0.9,
-                            batted_ball_type="LINER", spray_deg=-25.0 + seed,
-                            ev_mph=98.0, launch_deg=16.0)
-        t = 0
-        while not anim.finished and t < 25000:
-            t += 16
-            anim.update(t)
-        if (anim.play_timing is None
-                and anim.classified_outcome in outcomes.HIT_OUTCOMES):
-            break
-    else:
-        pytest.fail("no ball got through the infield in the sample")
+    # A hard liner down the line: past the infield and down for a hit every
+    # time, so the play this needs does not depend on a seed producing one.
+    anim = HitAnimation(_Game(), "IN_PLAY", lambda: None, quality=0.9,
+                        batted_ball_type="LINER", spray_deg=38.0,
+                        ev_mph=106.0, launch_deg=14.0)
+    t = 0
+    while not anim.finished and t < 25000:
+        t += 16
+        anim.update(t)
+    assert anim.play_timing is None
+    assert anim.classified_outcome in outcomes.HIT_OUTCOMES
 
     game = SimpleNamespace(
         currentouts=0, hits=0, last_pitch_information=[], ball=(640, 400),

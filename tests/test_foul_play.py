@@ -1,12 +1,8 @@
 """Fouls that go somewhere: into the net, into the seats, or into a glove.
 
-A foul used to be a scripted flight — a random distance, a fixed time, and a
-clamp that pulled every ball fouled back onto the 40 px of apron the camera
-shows below home, where a catcher who had been sent to stop short of it
-watched it land. Now a foul flies its own flight, `park.foul_ground_verdict`
-says where that flight ends, and a foul fly that comes down where a fielder
-can reach it is live: caught, it is an out and the runners tag; dropped or
-untouched, it is a strike.
+A foul flies its own flight, `park.foul_ground_verdict` says where that flight
+ends, and a foul fly that comes down where a fielder can reach it is live:
+caught, it is an out and the runners tag; dropped or untouched, it is a strike.
 """
 
 import random
@@ -182,8 +178,11 @@ def test_a_pop_drifting_past_the_line_is_caught_on_its_side(hand, sure_hands):
 @pytest.mark.parametrize("hand", HANDS)
 def test_the_catcher_takes_a_pop_that_comes_down_short_of_the_net(hand, sure_hands):
     """Out of the crouch with his mask off: the 17 ft a crouched catcher can
-    reach on a ball in play is not his range on a pop-up."""
-    anim = _foul("POP_UP", 175.0, 85.0, 65.0, hand=hand)
+    reach on a ball in play is not his range on a pop-up.
+
+    Nearly straight up, so it is his alone: a few degrees flatter and it
+    drifts far enough that a corner infielder sometimes gets there first."""
+    anim = _foul("POP_UP", 175.0, 88.0, 70.0, hand=hand)
     assert anim.live_foul
     _play(anim)
     assert anim.foul_result == outcomes.FOUL_CAUGHT
@@ -199,8 +198,9 @@ def test_the_batter_stays_in_the_box_and_runners_hold_while_it_is_up(hand, sure_
             break
         first = first or frame
         assert frame.runner == first.runner, "the batter left the box"
-        assert all(r.state == "holding" for r in frame.runners)
-        assert frame.runners == first.runners
+        # Back to the bag from the lead, and no further.
+        assert all(r.state in ("returning", "holding") and r.base == int(r.runner_id)
+                   for r in frame.runners)
         assert not frame.send_control, "nobody runs on a foul in the air"
 
 
@@ -211,7 +211,8 @@ def test_a_foul_nobody_reaches_is_a_dead_strike(sure_hands):
     assert anim.foul_result == outcomes.FOUL_LANDED
     assert anim.classified_outcome == "FOUL"
     assert anim.running_result is None
-    assert all(r.state == "holding" for f in frames for r in f.runners)
+    assert all(r.state in ("returning", "holding") for f in frames for r in f.runners)
+    assert all(r.state == "holding" for r in frames[-1].runners)
 
 
 def test_a_dropped_foul_fly_is_a_strike_with_the_error_marked(monkeypatch):

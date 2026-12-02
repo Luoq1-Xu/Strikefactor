@@ -10,7 +10,7 @@ import pytest
 from analysis import metrics, theme
 from strikefactor import outcomes
 from strikefactor.data.pitch_database import PitchDataExtractor
-from strikefactor.gameplay import force_play, infield_timing
+from strikefactor.gameplay import force_play, infield_timing, runner_motion
 from strikefactor.gameplay import hit_animation as ha
 from strikefactor.gameplay.base_geometry import BASE_FT
 from strikefactor.gameplay.fielding_record import FieldingRecorder
@@ -25,6 +25,8 @@ from strikefactor.helpers import Runner, ScoreKeeper
 def _pickup(monkeypatch, *, role="SS", pickup_s=1.5, first_s=4.3, outs=0,
             mode="manual", bases=(1,), point=None, game_mode="arcade", misplay_s=0.0):
     random.seed(76)
+    # These pickups are timed against a runner covering the full 90 ft.
+    monkeypatch.setattr(runner_motion, "LEAD_FT", {1: 0.0, 2: 0.0, 3: 0.0})
     monkeypatch.setattr(infield_timing, "release_time_s", lambda *args, **kwargs: 0.60)
     game = SimpleNamespace(currentouts=outs, game_mode=game_mode,
                            batter=SimpleNamespace(get_handedness=lambda: "R"))

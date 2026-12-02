@@ -199,10 +199,7 @@ def test_the_aim_at_commit_is_preferred_over_the_aim_at_contact():
 
     `_handle_swing_input` builds the bat from the cursor as it was then and
     sweeps it there and then, so the arrival-time cursor names a bat that was
-    never swung. Replaying that one would show a swing the player did not
-    make — and it used to, because this preference ran the other way, left
-    over from the engine that tested a rectangle 150 ms after the keypress
-    against wherever the mouse had drifted to by then.
+    never swung.
     """
     from strikefactor.gameplay import swing_record
     rec = swing_record.from_simulation(_FakeSim())
@@ -291,8 +288,8 @@ def test_typical_timing_error_lands_feet_apart_not_inches():
 
 
 def test_the_replay_uses_the_same_trajectory_the_pitch_was_flown_with():
-    """No second model of where the ball was — the fault CLAUDE.md tracks
-    through the batted-ball code."""
+    """No second model of where the ball was: the replay reads the trajectory
+    the pitch was flown with."""
     rec = make_record(-25.0)
     assert rec.contact_depth_ft == rec.trajectory.position_at(rec.bat_arrival_s)[1]
 
@@ -358,9 +355,7 @@ def test_the_freeze_is_the_instant_the_bat_and_the_ball_met(ms):
     """The replay's clock ends at contact, not at bat arrival.
 
     They are different instants by up to ~25 ms of pitch time, and at 101 mph
-    that is six feet of ball. The clip used to run past a late contact and stop
-    short of an early one, so the frame the player studies had a bat, a ball
-    and a crosshair in three different places.
+    that is six feet of ball.
     """
     rec, contact = struck_record(ms)
     assert rec.contact_time_s == pytest.approx(contact.pitch_t_s)
@@ -563,13 +558,12 @@ def test_the_window_is_this_difficulty_s_and_is_measured_not_assumed():
 # side is the binding one, and it closes at about -25 ms at HALL OF FAME.
 @pytest.mark.parametrize("ms", [-20.0, -10.0, 0.0, 10.0, 25.0, 45.0])
 def test_on_time_means_exactly_that_the_swing_squared_it_up(zone, window, ms):
-    """**The invariant the whole fix buys**, and it holds by construction now.
+    """`ON TIME` cannot appear over a foul, whatever the pitch, the aim or the
+    difficulty.
 
     The window is measured on *this* swing at *this* difficulty, so a swing the
     model scores fair must land inside it and one it scores foul must land
-    outside. `ON TIME` therefore cannot appear over a foul, whatever the pitch,
-    the aim or the difficulty. It used to be a constant that knew about none of
-    those, which is how the screenshot read ON TIME at 40 ms late over a foul.
+    outside.
     """
     rec, contact = struck_record(ms, zone=zone, window=window)
     fair = not contact.is_foul(bat_contact.foul_threshold(window))
@@ -592,21 +586,6 @@ def test_the_screenshot_no_longer_reads_on_time_over_a_foul():
     by nearly three inches as well, and the measured window sees that — it
     narrows to about +/-27 ms for this swing where a well-aimed one gets
     -57/+65.
-
-    The aim error needed to reproduce the foul is a moving target, and it moves
-    every time the foul verdict is retuned — which is the point of keeping it a
-    parameter rather than a constant of the fixture. It went 2.5 in -> 2.9 when
-    `timing_charge_sigma_s` stopped charging a 39 ms ROOKIE slide against a
-    20 ms Gaussian, and back to 2.6 when `FOUL_QUALITY_THRESHOLD` rose 0.52 ->
-    0.59 to hold the total foul rate after `spray`'s location term was made to
-    saturate. It is 2.65 now, and the room either side of it is small: with
-    the ball's direction coming off a real collision, a bat a quarter of an
-    inch further over the ball than this only tips it, and a tipped ball is
-    foul at any timing. Each time that is the retune working rather than this
-    case expiring. The property under test is unchanged — a foul must not read
-    ON TIME — and `test_on_time_means_exactly_that_the_swing_squared_it_up`
-    pins it across the whole ladder without depending on any particular aim
-    error.
     """
     rec, contact = struck_record(40.0, aim_high_in=2.65)
     threshold = bat_contact.foul_threshold(rec.timing_window_mult)
@@ -675,14 +654,8 @@ def test_vertical_offset_is_none_when_it_was_never_measured():
 
 @pytest.mark.parametrize("ms", [-60.0, -21.0, 0.0, 21.0, 60.0])
 def test_the_bat_is_the_same_bat_however_the_swing_was_timed(ms):
-    """The regression pin at the record level.
-
-    `bat_swing()` used to pass the ball's depth at bat arrival into
-    `bat_path.swing`, so a mistimed swing was drawn as a differently-shaped
-    swing — hands feet from the body, the knob starting on the wrong side of
-    the plate. The pitch reaches the bat through exactly one channel now, and
-    it moves the drawn bat by inches of height, not by feet of everything.
-    """
+    """A mistimed swing is drawn as the same-shaped swing. The pitch moves the
+    drawn bat by inches of height, not by feet of everything."""
     ref = make_record(0.0).bat_swing().full_track(24)
     got = make_record(ms).bat_swing().full_track(24)
     for a, b in zip(ref, got):
@@ -921,6 +894,7 @@ def test_the_frame_holds_everything_it_draws(overlay, ms):
         assert lo < depth < hi
 
 
+@pytest.mark.slow
 def test_a_struck_swing_renders_in_both_views(overlay):
     """Including the reach annotation, which only exists on a real contact —
     every other overlay test runs the whiff path, where `contact` is None."""
@@ -1224,13 +1198,8 @@ class _AnimStubGame:
 
 # ---- The picture and the flight are one ball --------------------------------
 #
-# `_draw_spray`'s docstring has always claimed the ray is "the same number the
-# animation flies it along, so the picture and the outcome cannot disagree".
-# Nothing tested it, and for fouls it was false: the replay drew the *bat's*
-# bearing while `_setup_foul` invented its own out of `random`. Measured over
-# 600 recorded fouls the two were a median of 40.7 degrees apart, 271 of them
-# drawn as a fair ray under a FOUL banner. These are the pins that claim now
-# has.
+# The ray the replay draws is the bearing the animation flies the ball along,
+# fouls included, so the picture and the outcome cannot disagree.
 
 def _foul_contact(hand="R", timing_ms=30.0, aim=(0.0, 2.5)):
     """A real mistimed swing, swept by the real engine, that came out foul."""

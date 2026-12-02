@@ -26,19 +26,10 @@ from strikefactor.gameplay.hit_animation import (
     PULL_UP_DRIFT_SPEED_FRAC,
     HitAnimation,
 )
+from tools import sim
 
 INFIELD = ("1B", "2B", "SS", "3B")
 UP_THE_MIDDLE = (0.0, 190.0)     # real feet: past the pitcher into shallow CF
-
-
-class _StubBatter:
-    def get_handedness(self):
-        return "R"
-
-
-class _StubGame:
-    def __init__(self):
-        self.batter = _StubBatter()
 
 
 @pytest.fixture
@@ -49,7 +40,7 @@ def up_the_middle(monkeypatch):
 
 
 def _make(shape="GROUNDER", quality=0.75):
-    return HitAnimation(_StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
+    return HitAnimation(sim.StubGame(), outcome="IN_PLAY", on_complete=lambda: None,
                         quality=quality, batted_ball_type=shape)
 
 
@@ -83,15 +74,8 @@ def _longest_freeze_ms(frames, role):
     """Longest unbroken stretch at exactly zero speed, after first movement,
     ignoring plays where this role went to cover the bag.
 
-    A fielder standing still *on the spot they are running to* is not
-    frozen, they are set — so arrival exempts them. This exemption used to
-    be unnecessary, for a bad reason: the chase clamp sent middle
-    infielders at a point 130 px out that they could never reach in the
-    dilated flight time, so they never arrived and never stood. With the
-    clamp gone they get there and set their feet, which is what fielding a
-    ground ball looks like. The sibling test
-    `test_a_chasing_fielder_never_stops_short_of_the_ball` has always drawn
-    the line here; this one now draws it in the same place.
+    A fielder standing still *on the spot they are running to* is not frozen,
+    they are set, so arrival exempts them.
     """
     longest = run = 0
     moving_yet = False
@@ -183,10 +167,8 @@ def test_a_pulled_up_fielder_keeps_moving_with_the_play(up_the_middle):
 
 
 # ---- Legs and glove are two different bounds -----------------------------
-# How far a fielder RUNS and how far they can REACH used to be the same
-# number, which is why the 2B pulled up 40 px short of a ball they were
-# closing on: the only way to stop them catching it was to stop them
-# moving. They are now separate, and each has to hold on its own.
+# How far a fielder runs and how far they can reach are separate limits, and
+# each has to hold on its own.
 
 def test_the_first_baseman_still_answers_for_the_bag(up_the_middle):
     """The one range cap that survived the clock unification, and the only
@@ -260,6 +242,7 @@ def test_middle_infielders_still_outrun_their_own_glove(up_the_middle):
         "no middle infielder left their position — the chase is not engaging")
 
 
+@pytest.mark.slow
 def test_a_fielder_never_catches_a_ball_beyond_their_reach(up_the_middle):
     """The load-bearing half. Once legs and glove came apart, only this stops
     a fielder converting every ball they run down."""
