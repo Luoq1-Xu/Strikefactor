@@ -20,6 +20,7 @@ from strikefactor.gameplay.game_states import SandboxGameplayState
 from strikefactor.gameplay.pitch_simulation import PitchSimulation
 from strikefactor.pitchers.Degrom import Degrom
 from strikefactor.pitchers.Mcclanahan import Mcclanahan
+from strikefactor.pitchers.Misiorowski import Misiorowski
 from strikefactor.pitchers.pitch_locations import INTENTS
 from strikefactor.pitchers.pitcher import PitchIntent
 from strikefactor.pitchers.Sale import Sale
@@ -48,7 +49,7 @@ class _Game:
 def _roster():
     screen = pygame.Surface((1280, 720))
     no_sprites = lambda name, frames: []  # noqa: E731
-    return [cls(screen, no_sprites) for cls in (Sale, Degrom, Yamamoto, Sasaki, Mcclanahan)]
+    return [cls(screen, no_sprites) for cls in (Sale, Degrom, Yamamoto, Sasaki, Mcclanahan, Misiorowski)]
 
 
 def _px(spot_ft):

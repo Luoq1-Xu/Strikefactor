@@ -96,11 +96,12 @@ def test_roster_constant_matches_pitcher_modules():
     throws with, which is what the DB's pitcher_hand is read from."""
     from strikefactor.pitchers.Degrom import Degrom
     from strikefactor.pitchers.Mcclanahan import Mcclanahan
+    from strikefactor.pitchers.Misiorowski import Misiorowski
     from strikefactor.pitchers.Sale import Sale
     from strikefactor.pitchers.Sasaki import Sasaki
     from strikefactor.pitchers.Yamamoto import Yamamoto
 
-    classes = (Degrom, Mcclanahan, Sale, Sasaki, Yamamoto)
+    classes = (Degrom, Mcclanahan, Misiorowski, Sale, Sasaki, Yamamoto)
     assert set(config.ALL_PITCHERS) == {cls.__name__.lower() for cls in classes}
 
     import pygame

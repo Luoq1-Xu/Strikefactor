@@ -45,6 +45,13 @@ BASE_USAGE = {
         'SL': 0.21,
         'CB': 0.08,
     },
+    # 2026 Statcast. His 1% changeup isn't in the game's arsenal.
+    'misiorowski': {
+        'FF': 0.634,
+        'FC': 0.140,
+        'SL': 0.108,
+        'CB': 0.107,
+    },
 }
 
 
