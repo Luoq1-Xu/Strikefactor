@@ -73,8 +73,8 @@ class FieldRenderer:
         self.strikezonedrawn = self.ZONE_HIDDEN
         self.show_bases = True  # Disabled in minimal HUD mode (the corner widget shows them).
         # Sandbox's FIXED AIM crosshair, (x, y) screen px at the plate, or
-        # None. Drawn by draw_field, so it shows in the frames a pitch draws
-        # itself too. SandboxGameplayState sets it and clears it on exit.
+        # None. Drawn by draw_field. SandboxGameplayState sets it, and clears
+        # it for the length of each pitch and on exit.
         self.aim_marker = None
 
         # Heatmap fonts are reused every frame the heatmap is active; build
