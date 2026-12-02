@@ -9,6 +9,7 @@ import pytest
 from strikefactor import outcomes
 from strikefactor.gameplay import hit_animation as ha
 from strikefactor.gameplay.fielding_record import FieldingRecorder
+from strikefactor.gameplay.runner_motion import lead_point_ft
 from strikefactor.helpers import Runner, ScoreKeeper
 
 
@@ -67,8 +68,10 @@ def test_a_forced_runner_leaves_after_a_landing_even_when_the_throw_will_beat_th
         route = anim._circuits[str(base)]
         assert route.target_base == base + 1
         assert not route.returning
-        assert route.position_at(2.0) == ha.BASE_FT[base]
-        assert route.position_at(2.1) != ha.BASE_FT[base]
+        # He held his lead in flight, and goes from it.
+        assert route.position_at(2.0) == lead_point_ft(base)
+        assert route.position_at(2.1) != lead_point_ft(base)
+        assert not route.contacts(base)
 
 
 def test_an_active_force_resumes_an_illegal_return_without_rewriting_the_played_route():

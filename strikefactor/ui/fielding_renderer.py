@@ -105,8 +105,8 @@ def draw_frame(screen, frame):
             _label(screen, text, 25, color, (screen.get_width()//2, 46), 1.0, 1)
         else:
             retreat, retreat_key, send, pending, cancel = frame.send_control[5:10]
-            verb = ("AT" if selected is not None and selected.state == "holding" else
-                    "RETURNING TO" if selected is not None and selected.state == "returning" else "TO")
+            state = selected.state if selected is not None else None
+            verb = {"holding": "AT", "leading": "OFF", "returning": "RETURNING TO"}.get(state, "TO")
             heading = f"RUNNER {rid}  {verb} {base_name(destination)}"
             if pending is not None:
                 heading += f"  /  THEN {base_name(pending)}"

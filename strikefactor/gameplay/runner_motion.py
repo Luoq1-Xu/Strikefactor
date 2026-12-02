@@ -16,7 +16,6 @@ from functools import cached_property
 from strikefactor.gameplay.base_geometry import BASE_FT
 from strikefactor.gameplay.infield_timing import FIRST_BASE_FT
 
-
 # Where the batter stands, in field feet from the plate's apex: the middle of
 # his box, 6 in off a 17 in plate and 4 ft wide, level with the plate's centre.
 # `+x` is the first-base side, so a right-hander is at `-x`.
@@ -139,8 +138,15 @@ LEAD_FT = {1: 18.0, 2: 20.0, 3: 15.0}
 # The lead off third is taken in foul ground, so a batted ball that hits him
 # is not an out.
 THIRD_LEAD_FOUL_FT = 3.0
-# How long after contact a runner who is not going takes to start back.
+# How long a runner who is not going takes to start back to his bag: after
+# contact on a foul, after a fielder gets the ball on a fair one.
 LEAD_RETURN_REACTION_S = 0.20
+# How long a runner holding his lead takes to go once a ball still in the air
+# can no longer be caught. Longer than a grounder's break: a liner has to be
+# seen past the infielders. It costs nothing at 0.4 s (forced at second on 6
+# in 100 balls that fell in with a runner on first, as at 0.2 s) and starts
+# to cost at 0.6 s (8 in 100).
+DROP_READ_REACTION_S = 0.40
 
 
 def lead_point_ft(base, lead_ft=None):
@@ -277,7 +283,7 @@ class CircuitRun:
                 and time_s < min(self.pieces[0].arrival_s, self.pieces[0].cutoff_s))
 
     def return_from_lead(self, time_s=LEAD_RETURN_REACTION_S):
-        """Go back to the bag: the ball is in the air, or it is dead."""
+        """Go back to the bag: the ball is dead, or a fielder has it."""
         if self.on_lead(time_s) and not self.pieces:
             self.pieces.append(RunLeg(self.lead_point, self.start_base, time_s,
                                       self.top_fts, lead_return=True))

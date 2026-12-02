@@ -51,10 +51,10 @@ def test_existing_runners_break_on_every_fair_contact_with_two_outs(monkeypatch,
             assert runner.state == "running"
             assert math.dist(runner.pos, starting_pos) > 1
         else:
-            # Not going: on his way back to the bag from his lead.
+            # Not going yet, and not going back either: he holds his lead.
             lead = ha._to_screen(*runner_motion.lead_point_ft(int(runner.runner_id)))
-            assert runner.state == "returning"
-            assert 1 < math.dist(runner.pos, starting_pos) < math.dist(lead, starting_pos)
+            assert runner.state == "leading"
+            assert runner.pos == pytest.approx(lead)
 
 
 @pytest.mark.parametrize("hand", ["R", "L"])

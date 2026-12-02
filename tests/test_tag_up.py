@@ -161,9 +161,8 @@ def test_first_touch_eligibility_uses_contact_intervals_including_a_pre_catch_re
     assert tag_up.retouch_s(route, back + 0.1) == back + 0.1
 
 
-def test_first_touch_can_precede_the_completed_catch():
+def test_first_touch_can_precede_the_completed_catch(no_leads):
     anim = _animation()
-    # Late enough that he is back on the bag from his lead when it is touched.
     anim._first_touch_s = 1.5  # the ball is bobbled before eventual secure possession
     _at(anim, 1.6)
     assert anim.send_runner()
@@ -410,11 +409,14 @@ def test_selector_migration_preserves_custom_keys_and_warnings_render_in_replay(
     anim = _animation((1, 3))
     _at(anim, 0.4)
     assert anim.send_runner()
-    _catch(anim, 1.2)  # the runner on first is back from his lead by now
+    _catch(anim, 1.2)
     pygame.font.init()
     frame = anim.presentation_frame()
     assert frame.send_control[10] == "Tab"
-    assert frame.retouch_owed == (("3", 3),)
+    # Both are off their bags at the catch: the one sent, and the one on
+    # first, who held his lead and is already being sent back to retouch.
+    assert frame.retouch_owed == (("1", 1), ("3", 3))
+    assert anim._circuits["1"].pieces[0].lead_return
     draw_frame(pygame.Surface((1280, 720)), frame)
 
 

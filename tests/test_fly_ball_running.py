@@ -88,7 +88,7 @@ def test_second_base_uses_the_available_infielder_instead_of_waiting_for_the_oth
 
 
 @pytest.mark.parametrize("step_ms", [16, 250])
-def test_deep_fly_allows_one_tag_up_from_second_without_rounding_home(step_ms):
+def test_deep_fly_allows_one_tag_up_from_second_without_rounding_home(no_leads, step_ms):
     anim = _catch((0, 370), bases=(2,), ready_cutoff=True)
     record = _finish(anim, step_ms)
     result = record.running_result

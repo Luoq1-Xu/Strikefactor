@@ -210,7 +210,7 @@ def test_one_send_stops_at_second_even_when_another_base_might_be_safe(step):
 
 
 @pytest.mark.parametrize("step", [16, 250])
-def test_held_runner_can_be_sent_after_a_catch_without_backdating_departure(step):
+def test_held_runner_can_be_sent_after_a_catch_without_backdating_departure(no_leads, step):
     anim = _animation(bases=(3,), shape="FLY")
     anim.start_time = 0
     anim._elapsed = 4000
@@ -396,7 +396,7 @@ def test_lead_send_continues_after_the_batter_is_retired_at_first(step, game_mod
 
 @pytest.mark.parametrize("step", [16, 250])
 @pytest.mark.parametrize("game_mode,outs", [("arcade", 1), ("sandbox", 2), ("sandbox", 10)])
-def test_defense_tags_one_runner_then_throws_at_another_with_two_running_outs(step, game_mode, outs):
+def test_defense_tags_one_runner_then_throws_at_another_with_two_running_outs(no_leads, step, game_mode, outs):
     anim = _animation(bases=(3,), outs=outs, game_mode=game_mode)
     anim._circuits["3"].commit_next(1.4)
     anim.runner = BatterRun(4.3)
