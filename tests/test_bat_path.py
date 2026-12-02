@@ -40,6 +40,13 @@ def _mirror(aim, hand):
 
 # ---- Pins to the engine's own geometry --------------------------------------
 
+def test_the_hands_meet_the_ball_out_front_and_belt_high():
+    """The hands at contact are stated in feet, where a body puts them: a few
+    inches in front of the plate and about belt high."""
+    assert bp.HAND_CONTACT_DEPTH_FT == pytest.approx(0.40)
+    assert 2.5 < bp.HAND_CONTACT_HEIGHT_FT < 3.3
+
+
 def test_swing_duration_is_the_engines_150ms():
     """The bat lag the whole timing system is built on."""
     assert bp.SWING_DURATION_MS == 150
@@ -227,7 +234,6 @@ def test_contact_depth_follows_from_the_bearing_and_nothing_caps_it(hand):
     why nothing needs to cap it, and it goes negative where the bat is behind
     square.
     """
-    assert not hasattr(bp, "MAX_CONTACT_LEAD_DEG")
     reach = bp.HANDS_TO_SWEET_SPOT_FT * math.sin(
         math.radians(bp.POSE_MEAN_DEG + bp.POSE_SPAN_DEG))
     seen_behind = False

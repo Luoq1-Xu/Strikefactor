@@ -157,6 +157,7 @@ class MenuState(GameState):
         'yamamoto': 'Yamamoto',
         'sasaki': 'Sasaki',
         'mcclanahan': 'Experimental',
+        'misiorowski': 'Misiorowski',
     }
 
     # Settings / key bindings are sub-modes of the menu rather than states of

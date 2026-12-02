@@ -127,7 +127,7 @@ class GameStateManager:
             self.change_state('visualization')
         elif menu_state_value == 'inning_end':
             self.change_state('inning_end')
-        elif isinstance(menu_state_value, str) and menu_state_value in ['Sale', 'Degrom', 'Yamamoto', 'Sasaki', 'Experimental']:
+        elif isinstance(menu_state_value, str) and menu_state_value in ['Sale', 'Degrom', 'Yamamoto', 'Sasaki', 'Experimental', 'Misiorowski']:
             self.change_state('gameplay')
         else:
             # Default to gameplay state for other values

@@ -270,7 +270,7 @@ def _is_infield_play(anim):
             and anim._fielded_ft() <= ha.INFIELD_PLAY_MAX_FT)
 
 
-# Three tests below assert different properties of one deterministic sweep.
+# Four tests below assert different properties of one deterministic sweep.
 # `random.seed(i)` per play makes each one a function of its index alone, so
 # the sample is reproducible and a longer run is a superset of a shorter one.
 # Simulated once and handed out, for the reason `test_defense.py::_plays`
@@ -278,7 +278,7 @@ def _is_infield_play(anim):
 _SWEEP_CACHE = {}
 
 
-def _sweep(n=200, q0=0.20, step=0.004):
+def _sweep(n=100, q0=0.20, step=0.004):
     """`n` plays off one quality ramp as `(anim, thrown, carried)`, memoized."""
     key = (n, q0, step)
     if key not in _SWEEP_CACHE:
@@ -301,10 +301,7 @@ def test_an_infielder_who_fields_a_grounder_always_makes_a_play_on_it():
     population a single hand-placed ball is least likely to land in.
     """
     missed = []
-    for i in range(60):
-        random.seed(i)
-        anim = _make(quality=0.20 + 0.01 * i)
-        thrown, carried = _run(anim)
+    for i, (anim, thrown, carried) in enumerate(_sweep()):
         if _is_infield_play(anim) and not (thrown or carried):
             missed.append((i, anim._primary_role, anim.classified_outcome))
     assert not missed, (

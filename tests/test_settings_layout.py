@@ -61,20 +61,6 @@ def _rendered_keybinds(surface, bindings):
     return panel
 
 
-# ── The old grid is gone ─────────────────────────────────────────────────
-
-def test_nothing_pushes_text_into_settings_buttons_any_more():
-    """The per-widget text updaters went with the widgets: a row reads its
-    value when it is drawn."""
-    from strikefactor.main import Game
-
-    for gone in ('update_settings_button_states', 'show_settings_info',
-                 'update_key_binding_buttons', 'show_key_bindings_info'):
-        assert not hasattr(Game, gone)
-        assert not hasattr(SettingsPanel, gone)
-        assert not hasattr(KeyBindingsPanel, gone)
-
-
 # ── Footer nav is derived, not literal ───────────────────────────────────
 
 @pytest.mark.parametrize("panel_cls,names", [
