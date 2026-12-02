@@ -456,7 +456,9 @@ class PitchSimulation:
             self.recording_state += 1
             self.new_entry['FirstX'] = self.game.ball[0]
             self.new_entry['FirstY'] = self.game.ball[1]
-        if self.recording_state == 1 and (current_time - self.starttime) > 1500:
+        # 400 ms after release (was a fixed 1500 ms, which assumed every
+        # pitcher's windup was 1100 ms).
+        if self.recording_state == 1 and (current_time - self.starttime) > self.windup + 400:
             self.recording_state += 1
             self.new_entry['SecondX'] = self.game.ball[0]
             self.new_entry['SecondY'] = self.game.ball[1]
