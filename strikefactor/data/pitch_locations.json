@@ -241,6 +241,9 @@
     "mcclanahan": {
       "_plans": {"ladder": 0.35, "jam_then_expand": 0.30, "east_west": 0.20, "steal_early": 0.15}
     },
+    "misiorowski": {
+      "_plans": {"steal_early": 0.40, "ladder": 0.35, "jam_then_expand": 0.15, "east_west": 0.10}
+    },
     "degrom": {
       "_plans": {"ladder": 0.40, "steal_early": 0.35, "east_west": 0.15, "jam_then_expand": 0.10},
       "SL": {

@@ -47,11 +47,11 @@ class _Pitcher:
         return list(self._pitches)
 
 
-_ROSTER = ('sale', 'degrom', 'yamamoto', 'sasaki', 'mcclanahan')
+_ROSTER = ('sale', 'degrom', 'yamamoto', 'sasaki', 'mcclanahan', 'misiorowski')
 
 
 def _sandbox(pitches=('FF', 'SL', 'CH', 'SI'), ui_visible=True):
-    """A Sandbox state on a stub game whose five pitchers share an arsenal."""
+    """A Sandbox state on a stub game whose six pitchers share an arsenal."""
     game = _game()
     pitchers = {name: _Pitcher(pitches) for name in _ROSTER}
 

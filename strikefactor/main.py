@@ -25,6 +25,7 @@ from strikefactor.pitchers.Degrom import Degrom
 
 # Import pitcher classes
 from strikefactor.pitchers.Mcclanahan import Mcclanahan
+from strikefactor.pitchers.Misiorowski import Misiorowski
 from strikefactor.pitchers.Sale import Sale
 from strikefactor.pitchers.Sasaki import Sasaki
 from strikefactor.pitchers.Yamamoto import Yamamoto
@@ -123,7 +124,8 @@ class PitcherManager:
             'degrom': Degrom(self.screen, self.asset_manager.load_pitcher_sprites),
             'yamamoto': Yamamoto(self.screen, self.asset_manager.load_pitcher_sprites),
             'sasaki': Sasaki(self.screen, self.asset_manager.load_pitcher_sprites),
-            'mcclanahan': Mcclanahan(self.screen, self.asset_manager.load_pitcher_sprites_experimental)
+            'mcclanahan': Mcclanahan(self.screen, self.asset_manager.load_pitcher_sprites_experimental),
+            'misiorowski': Misiorowski(self.screen, self.asset_manager.load_pitcher_sprites),
         }
         
         # Pitcher-specific tunnel pairs: {pitch: [good follow-ups]}
@@ -146,6 +148,10 @@ class PitcherManager:
             'mcclanahan': {
                 'FF': ['SL', 'CB', 'CH'], 'SL': ['FF', 'CH'],
                 'CB': ['FF'], 'CH': ['FF', 'SL'],
+            },
+            'misiorowski': {
+                'FF': ['CB', 'SL', 'FC'], 'FC': ['FF', 'CB'],
+                'SL': ['FF', 'CB'], 'CB': ['FF', 'FC'],
             },
         }
 
