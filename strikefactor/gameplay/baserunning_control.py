@@ -1,7 +1,11 @@
 """Explicit one-base commands and a generous live decision window, no RNG.
 
 Manual running gets one ordinary base. Every later base has an explicit
-Send destination. The clock closes only after possession and routes settle.
+Send destination. Sends queue: each press names one base past the last one
+queued, and the runner takes them in order as he reaches each bag. Each
+runner keeps his own queue: selecting another runner changes only whom the
+Send and Retreat keys command. The clock closes only after possession and
+routes settle.
 """
 
 from dataclasses import dataclass, field
@@ -19,7 +23,9 @@ class BaserunningControl:
     destination: int | None = None
     state: str = "waiting"
     reason: str | None = None
-    pending_base: int | None = None
+    # runner_id -> the furthest base queued for him. A runner keeps his queue
+    # while the player selects and commands another.
+    queued: dict = field(default_factory=dict)
     deadline_s: float | None = None
     closed: bool = False
     commands: list = field(default_factory=list)
@@ -29,12 +35,17 @@ class BaserunningControl:
         if self.mode != "manual" or self.closed:
             return
         if self.runner_id != runner_id:
-            self.cancel_pending("runner changed")
             self.runner_id = runner_id
-            self.state, self.destination = "available", None
+            pending = self.queued.get(runner_id)
+            self.state, self.destination = ("available", None) if pending is None else ("armed", pending)
             self.requested_s = None
         if self.opened_s is None:
             self.opened_s = time_s
+
+    @property
+    def pending_base(self):
+        """The furthest base queued for the selected runner."""
+        return self.queued.get(self.runner_id)
 
     @property
     def closes_s(self):
@@ -46,9 +57,14 @@ class BaserunningControl:
                 and (self.deadline_s is None or time_s < self.deadline_s))
 
     def request(self, time_s, base):
-        if not self.available(time_s) or self.pending_base is not None or self.requested_s == time_s:
+        """Queue `base`, the next bag past the runner's target or the last queued one.
+
+        A press while a send is already queued adds to it rather than being
+        dropped: three quick presses from first are 2B, 3B and home.
+        """
+        if not self.available(time_s) or self.requested_s == time_s:
             return False
-        self.requested_s, self.pending_base = time_s, base
+        self.requested_s, self.queued[self.runner_id] = time_s, base
         self.destination, self.state = base, "armed"
         self.deadline_s, self.reason = None, None
         self.commands.append(dict(action="send", runner_id=self.runner_id, base=base,
@@ -56,20 +72,32 @@ class BaserunningControl:
         return True
 
     def can_override(self, runner_id):
-        return self.pending_base is not None and runner_id == self.runner_id and not self.closed
+        return runner_id in self.queued and not self.closed
 
     def commit(self, runner_id, base, time_s):
-        if not self.can_override(runner_id) or self.pending_base != base:
+        """Execute this runner's earliest queued base; any later ones stay queued."""
+        if not self.can_override(runner_id) or base > self.queued[runner_id]:
             return False
-        self.executed_s, self.destination, self.state = time_s, base, "committed"
-        self.pending_base = None
-        self.commands[-1].update(executed_s=time_s, status="executed")
+        self.executed_s = time_s
+        self._queued_sends(runner_id)[0].update(executed_s=time_s, status="executed")
+        if base == self.queued[runner_id]:
+            del self.queued[runner_id]
+            if runner_id == self.runner_id:
+                self.destination, self.state = base, "committed"
         return True
 
-    def cancel_pending(self, reason):
-        if self.pending_base is not None:
-            self.commands[-1].update(status="cancelled", reason=reason)
-            self.pending_base = None
+    def _queued_sends(self, runner_id):
+        return [c for c in self.commands if c["action"] == "send" and c["status"] == "queued"
+                and c["runner_id"] == runner_id]
+
+    def cancel_pending(self, reason, runner_id=None):
+        """Drop one runner's queue: the selected runner's unless another is named."""
+        rid = self.runner_id if runner_id is None else runner_id
+        if self.queued.pop(rid, None) is None:
+            return False
+        for command in self._queued_sends(rid):
+            command.update(status="cancelled", reason=reason)
+        return True
 
     def retreat(self, base, time_s, *, hold=False):
         if not self.available(time_s):
@@ -86,7 +114,8 @@ class BaserunningControl:
         return True
 
     def expire(self, reason):
-        self.cancel_pending(reason)
+        for rid in list(self.queued):
+            self.cancel_pending(reason, rid)
         self.closed, self.reason = True, reason
         if self.state != "completed":
             self.state = "expired"

@@ -4939,7 +4939,7 @@ class HitAnimation:
                  or (rid != "B" and self._ball_airborne() and not self._two_outs))]
 
     def select_runner(self):
-        """Cycle live runners; a pending command never transfers owners."""
+        """Cycle live runners; each keeps his own queued sends, which never transfer owners."""
         now_s = self._elapsed / (1000*self.time_scale)
         self._sync_baserunning(now_s)
         control = self.baserunning
@@ -4963,10 +4963,13 @@ class HitAnimation:
         if ended or not candidates:
             reason = "inning ended" if ended else "runner retired" if any(
                 self._runner_retired(rid, r, now_s) for rid, r in self._circuits.items()) else "runner scored"
-            if control.pending_base is not None:
-                self._running_events.append(RunningEvent(now_s, "SEND EXPIRED", control.runner_id))
-            control.expire(reason)
+            self._expire_baserunning(now_s, reason)
             return
+        live = {rid for rid, _ in candidates}
+        for rid in [rid for rid in control.queued if rid not in live]:
+            # Put out with bases still queued; the runners still live keep theirs.
+            self._running_events.append(RunningEvent(now_s, "SEND EXPIRED", rid))
+            control.cancel_pending("runner retired", rid)
         chosen = next((pair for pair in candidates if pair[0] == control.runner_id), None)
         if chosen is None:
             control.selected_by_player = False
@@ -4987,6 +4990,12 @@ class HitAnimation:
             control.open(rid, opening)
         control.tick(now_s, self._circuits, settled_s=self._manual_settled_s(now_s))
 
+    def _expire_baserunning(self, now_s, reason):
+        """Close manual control, noting every runner whose queued sends it drops."""
+        for rid in self.baserunning.queued:
+            self._running_events.append(RunningEvent(now_s, "SEND EXPIRED", rid))
+        self.baserunning.expire(reason)
+
     def _base_blocked(self, rid, base):
         route = self._circuits[rid]
         now_s = self._elapsed / (1000*self.time_scale)
@@ -4998,9 +5007,10 @@ class HitAnimation:
     def _send_destination(self, now_s):
         control = self.baserunning
         route = self._circuits.get(control.runner_id)
-        if route is None or control.pending_base is not None or not control.available(now_s):
+        if route is None or not control.available(now_s):
             return None
-        base = route.forward_base(now_s)
+        # Another press while a send is queued names the bag after it.
+        base = route.forward_base(now_s) if control.pending_base is None else control.pending_base + 1
         return base if base <= 4 and not self._base_blocked(control.runner_id, base) else None
 
     def _retreat_destination(self, now_s):
@@ -5212,7 +5222,9 @@ class HitAnimation:
                           and self._return_race.base == route.target_base
                           and self._return_race.defense_s + 0.12 < preview.arrival_at(route.target_base))
             safe = two_out_flight or defense_s - runner_s > extra_bases.AGGRESSION_MARGIN_S
-            manual = (self.baserunning.can_override(rid) and self.baserunning.pending_base == nxt
+            # A queue of sends is taken one bag at a time: round this one
+            # if the next base, or one past it, has been called for.
+            manual = (self.baserunning.can_override(rid) and self.baserunning.queued[rid] >= nxt
                       and now_s >= self.baserunning.opened_s)
             if self.baserunning.mode == "manual" and route.advance_used:
                 safe = False
@@ -6339,10 +6351,7 @@ class HitAnimation:
                 or not _point_outside_wall(self._ball_shadow)):
             return
         self._hr_confirmed_s = now_s
-        control = self.baserunning
-        if control.pending_base is not None:
-            self._running_events.append(RunningEvent(now_s, "SEND EXPIRED", control.runner_id))
-        control.expire("home run confirmed")
+        self._expire_baserunning(now_s, "home run confirmed")
         self._running_events.append(RunningEvent(now_s, "HOME RUN CONFIRMED"))
         for route in self._circuits.values():
             if route.returning:
@@ -6487,23 +6496,32 @@ class HitAnimation:
     def _continue_infield_running(self, now_s):
         if self.play_timing is None or self._return_legs:
             return
+        control = self.baserunning
+
+        def live():
+            # Any runner's queued send, not only the selected one's, or a
+            # retreat the player has started, is still to be run.
+            return bool(control.queued) or control.state == "returning"
+
         if self._first_base_retired:
-            if self.baserunning.mode == "manual" and now_s >= self.play_timing.defense_s:
+            if control.mode == "manual" and now_s >= self.play_timing.defense_s:
                 # Retire on the original event boundary, even when the
                 # player waits before sending another runner. A later input
                 # must never rewind the batter's already displayed route.
                 self._circuits["B"].stopped_at_s = self.play_timing.defense_s
                 self._runner_stop_s = self.play_timing.defense_s
-            if now_s >= self.play_timing.defense_s and self.baserunning.runner_id == "B":
-                if self.baserunning.state == "armed":
-                    self._running_events.append(RunningEvent(now_s, "SEND EXPIRED", "B"))
-                self.baserunning.expire("runner retired")
-            if (self._two_outs or self.baserunning.runner_id == "B"
-                    or self.baserunning.state not in ("armed", "returning") or now_s < self.play_timing.defense_s):
+            if now_s >= self.play_timing.defense_s and control.runner_id == "B":
+                # Out at first: his queue goes and the keys pass back to the
+                # lead runner still live, whose own queue stands. With
+                # nobody left, control closes ("runner retired").
+                control.selected_by_player = False
+                self._sync_baserunning(now_s)
+            if (self._two_outs or control.runner_id == "B"
+                    or not live() or now_s < self.play_timing.defense_s):
                 return
         ready_s = (self.play_timing.defense_s if self._first_base_retired
                    else max(self.play_timing.runner_s, self.play_timing.defense_s))
-        if self.baserunning.state not in ("armed", "returning") or now_s < ready_s:
+        if not live() or now_s < ready_s:
             return
         # The force has resolved. Possession is at its actual receiver;
         # the queued send now participates in an ordinary live return play.

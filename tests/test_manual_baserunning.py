@@ -25,14 +25,15 @@ from strikefactor.ui.settings_panel import KeyBindingsPanel, SettingsPanel
 
 
 def _animation(mode="manual", *, bases=(), shape="LINER", outs=0, seed=76, hand="R", level="league",
-               game_mode="arcade"):
+               game_mode="arcade", ev=95, launch=None, spray=18):
     random.seed(seed)
     game = SimpleNamespace(batter=SimpleNamespace(get_handedness=lambda: hand),
                            currentouts=outs, game_mode=game_mode)
+    if launch is None:
+        launch = {"GROUNDER": 5, "LINER": 14, "FLY": 32, "POP_UP": 60}[shape]
     return ha.HitAnimation(game, "IN_PLAY", lambda: None, quality=0.8,
-        batted_ball_type=shape, ev_mph=95,
-        launch_deg={"GROUNDER": 5, "LINER": 14, "FLY": 32, "POP_UP": 60}[shape],
-        spray_deg=18, initial_bases=bases, baserunning_mode=mode, defense=level)
+        batted_ball_type=shape, ev_mph=ev, launch_deg=launch,
+        spray_deg=spray, initial_bases=bases, baserunning_mode=mode, defense=level)
 
 
 def _finish(anim, step=16, recorder=None):
@@ -642,6 +643,123 @@ def test_each_additional_send_names_one_more_base_and_requires_another_press(ste
     assert [c["base"] for c in anim.baserunning.commands if c["action"] == "send"] == [2, 3]
     assert [e.base for e in record.events if e.label.startswith("MANUAL ADVANCE")] == [2, 3]
     assert not any(e.base == 4 and e.label.startswith("BASE TOUCHED") for e in record.events)
+
+
+def test_quick_presses_queue_a_base_each_and_the_runner_rounds_every_one():
+    # A press while a send was queued used to be dropped, so three quick
+    # presses from first meant 3B only: he rounded second and slid into third.
+    anim = _animation(bases=(1,), ev=108, launch=12, spray=35)
+    anim.start_time = time = 0
+    while anim._send_destination(anim._elapsed / (1000*anim.time_scale)) != 3:
+        time += 16
+        anim.update(time)
+    assert anim._circuits["1"].target_base == 2
+    assert anim.send_runner()
+    anim.update(time + 150)
+    assert anim.send_runner()
+    assert anim.baserunning.pending_base == 4
+    frame = anim.presentation_frame()
+    assert frame.send_control[3] == 2  # still on his way to second
+    assert frame.send_control[7] is None  # nothing past home to offer
+    assert frame.send_control[8] == 4  # then third, then home
+    anim.update(time + 300)
+    assert not anim.send_runner()
+    record = _finish(anim)
+    assert [(c["base"], c["status"]) for c in anim.baserunning.commands
+            if c["action"] == "send"] == [(3, "executed"), (4, "executed")]
+    assert [e.base for e in record.events
+            if e.label.startswith("MANUAL ADVANCE") and e.runner_id == "1"] == [3, 4]
+    route = anim._circuits["1"]
+    assert [base for base, _ in route.touches()] == [2, 3, 4]
+    assert route.stopped_at_s is None
+
+
+def test_retreat_clears_every_queued_base():
+    anim = _animation(bases=(1,), ev=108, launch=12, spray=35)
+    anim.start_time = time = 0
+    while anim._send_destination(anim._elapsed / (1000*anim.time_scale)) != 3:
+        time += 16
+        anim.update(time)
+    assert anim.send_runner()
+    anim.update(time + 150)
+    assert anim.send_runner()
+    anim.update(time + 300)
+    assert anim.retreat_runner()  # HOLD AT 2B
+    assert anim.baserunning.pending_base is None
+    assert [(c["base"], c["status"]) for c in anim.baserunning.commands
+            if c["action"] == "send"] == [(3, "cancelled"), (4, "cancelled")]
+    _finish(anim)
+    assert anim._circuits["1"].target_base == 2
+
+
+def test_selecting_another_runner_keeps_each_runners_queued_send():
+    # The reported play: runner 2 queued home, then Tab through the other
+    # runners. Selecting another runner used to cancel the queue ("runner
+    # changed"), so he slid into third under a HUD that had said THEN HOME.
+    # Seed 2 gets the grounder through to CF, as in the report.
+    anim = _animation(bases=(1, 2), shape="GROUNDER", outs=1, hand="L", ev=108, launch=8,
+                      spray=8.46, game_mode="gameday", seed=2)
+    anim.start_time = 0
+
+    def play_to(ms):  # frame by frame, as the game does: the chase depends on it
+        while anim._elapsed < ms:
+            anim.update(min(ms, anim._elapsed + 16))
+
+    play_to(1490)
+    assert anim.baserunning.runner_id == "2"
+    assert anim.send_runner()
+    assert anim.baserunning.queued == {"2": 4}
+    play_to(2490)
+    assert anim.select_runner()
+    assert anim.baserunning.runner_id == "1"
+    assert anim.baserunning.pending_base is None  # runner 1 has nothing queued
+    assert anim.baserunning.queued == {"2": 4}  # runner 2 still does
+    play_to(3290)
+    assert anim.select_runner()
+    play_to(3840)
+    assert anim.select_runner()
+    assert anim.baserunning.runner_id == "2"
+    record = _finish(anim)
+    assert [(c["base"], c["status"]) for c in anim.baserunning.commands
+            if c["action"] == "send"] == [(4, "executed")]
+    assert [e.base for e in record.events
+            if e.label.startswith("MANUAL ADVANCE") and e.runner_id == "2"] == [4]
+    assert [base for base, _ in anim._circuits["2"].touches()] == [3, 4]
+
+
+def test_a_selected_batter_put_out_at_first_hands_back_the_keys_without_dropping_queues():
+    from dataclasses import replace
+    anim = _animation(bases=(2,), shape="GROUNDER")
+    anim.runner = BatterRun(4.3)
+    anim._circuits["B"] = CircuitRun(anim.runner, 27)
+    anim.start_time = 0
+    anim._elapsed = anim._secured_at_ms = 1000
+    anim._secured = True
+    anim._primary_role = "SS"
+    anim.fielders["SS"].pos[:] = ha._to_screen(55, 90)
+    timing = anim._begin_infield_play("SS")
+    anim.play_timing = replace(timing, defense_s=3.0)
+    anim._first_base_retired = True
+    anim.classified_outcome = "GROUNDOUT"
+    anim._first_base_call_s = 3.0
+    anim._go_throw_arrive_ms = 3000
+    anim.update(1100)
+    assert anim.baserunning.runner_id == "2"
+    assert anim.send_runner()
+    assert anim.baserunning.queued == {"2": 4}
+    anim.update(1200)
+    assert anim.select_runner()
+    assert anim.baserunning.runner_id == "B"
+    anim.update(3100)
+    # Out at first at 3.0: the keys are runner 2's again and his send home,
+    # queued before the batter was selected, has gone ahead.
+    assert not anim.baserunning.closed
+    assert anim.baserunning.runner_id == "2"
+    assert [(c["base"], c["status"]) for c in anim.baserunning.commands
+            if c["action"] == "send"] == [(4, "executed")]
+    record = _finish(anim)
+    assert any(e.label.startswith("MANUAL ADVANCE") and e.runner_id == "2" and e.base == 4
+               for e in record.events)
 
 
 def test_send_is_available_well_after_the_initial_takeoff_window():

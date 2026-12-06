@@ -109,7 +109,9 @@ def draw_frame(screen, frame):
             verb = {"holding": "AT", "leading": "OFF", "returning": "RETURNING TO"}.get(state, "TO")
             heading = f"RUNNER {rid}  {verb} {base_name(destination)}"
             if pending is not None:
-                heading += f"  /  THEN {base_name(pending)}"
+                # Every queued bag, in order: "TO 2B  /  THEN 3B, HOME".
+                queued = range(destination + 1, pending + 1) if pending > destination else (pending,)
+                heading += "  /  THEN " + ", ".join(base_name(base) for base in queued)
             owed = next((base for owner, base in frame.retouch_owed if owner == rid), None)
             if owed is not None:
                 # Persistent until he retouches or is put out: the catch made
