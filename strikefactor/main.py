@@ -124,7 +124,7 @@ class PitcherManager:
             'degrom': Degrom(self.screen, self.asset_manager.load_pitcher_sprites),
             'yamamoto': Yamamoto(self.screen, self.asset_manager.load_pitcher_sprites),
             'sasaki': Sasaki(self.screen, self.asset_manager.load_pitcher_sprites),
-            'mcclanahan': Mcclanahan(self.screen, self.asset_manager.load_pitcher_sprites_experimental),
+            'mcclanahan': Mcclanahan(self.screen, self.asset_manager.load_pitcher_sprites),
             'misiorowski': Misiorowski(self.screen, self.asset_manager.load_pitcher_sprites),
         }
         
