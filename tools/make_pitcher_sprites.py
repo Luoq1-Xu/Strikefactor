@@ -32,7 +32,9 @@ What a run does:
    joints; takes away other players near him (a fielder behind him), anything
    far from his skeleton, and scenery touching his outline that matches the
    empty background; then smooths the outline (see `segment`). --denet paints
-   out a backstop net first.
+   out a backstop net first; --cut-grass cuts out grass seen through a gap
+   (between the glove and his chest), and --despill green takes the grass
+   tint out of an arm blurred against it.
 5. Scales the set so the first frame is --height px tall and writes
    1.png .. N.png, the same layout `AssetManager.load_pitcher_sprites` loads.
    Edge colours come from inside the pitcher, and the outline is crisp, so
@@ -55,6 +57,8 @@ What a run does:
    rerunning with --remove-point N:X,Y on the stray bit of sprite N, or
    --add-point N:X,Y on the part it missed (X,Y as fractions of the video
    frame, like --at); the sprite numbers don't change between runs.
+   --remove-point takes away what is under the point even where it touches
+   him (dirt seen through a gap, something falling past his leg).
 
 The camera angle matters more than anything here. The game views the pitcher
 from behind home plate, so the clip should be shot from there too (umpire or
@@ -153,8 +157,10 @@ def parse_args(argv=None):
                    help="segmentation weights; sam2.1_b.pt is ~2x faster with rougher outlines")
     p.add_argument("--add-point", action="append", default=[], metavar="N:X,Y",
                    help="tell the cut-out that this spot belongs to the pitcher in sprite N (X,Y as "
-                        "fractions of the video frame, like --at): for a glove or hand it missed. "
-                        "Repeatable. Sprite numbers stay the same between runs with the same options")
+                        "fractions of the video frame, like --at): for a glove, hand or leg it missed, "
+                        "even outside his box (a kicked-back leg). --remove-points near it keep the "
+                        "scenery behind it out. Repeatable. Sprite numbers stay the same between runs "
+                        "with the same options")
     p.add_argument("--remove-point", action="append", default=[], metavar="N:X,Y",
                    help="the same for a spot that is NOT the pitcher (a blob it kept)")
     p.add_argument("--cut-strip", action="append", default=[], metavar="X0,Y0,X1,Y1",
@@ -165,6 +171,9 @@ def parse_args(argv=None):
     p.add_argument("--keep-ball", dest="erase_ball", action="store_false",
                    help="don't erase the pitched ball from the sprites after release (the game draws "
                         "its own ball)")
+    p.add_argument("--cut-grass", action="store_true",
+                   help="cut out grass showing through gaps in the cut-out (between the glove and his "
+                        "chest, his arm and his side). Leave it off for green uniforms")
     p.add_argument("--despill", choices=["none", "green"], default="none",
                    help="'green': take the green cast out of parts blurred against grass (an arm "
                         "swinging fast). Leave it off for green uniforms")
@@ -683,7 +692,16 @@ def keep_region(m, kp, body_h):
     return near | attached
 
 
-def segment(seg, frame, box, kp, others, body_h, bg_match=None, add=(), remove=(), glove_wrist=L_WRIST):
+def grass_pixels(img):
+    """Pixels that are plainly grass: saturated green. Nothing on a pitcher
+    is, unless his team wears green."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    g = ((hsv[..., 0] >= 33) & (hsv[..., 0] <= 90) & (hsv[..., 1] >= 70) & (hsv[..., 2] >= 50)).astype(np.uint8)
+    return cv2.morphologyEx(g, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+
+
+def segment(seg, frame, box, kp, others, body_h, bg_match=None, add=(), remove=(), glove_wrist=L_WRIST,
+            cut_grass=False):
     """The pitcher's mask (uint8 0/1, frame-sized).
 
     1. SAM 2 on a crop around him, prompted with his box and confident joints.
@@ -698,10 +716,18 @@ def segment(seg, frame, box, kp, others, body_h, bg_match=None, add=(), remove=(
     5. The outline is cleaned and smoothed (`refine_mask`).
 
     `add` / `remove` are extra points (frame pixels) the user marked as him /
-    not him (--add-point / --remove-point)."""
+    not him (--add-point / --remove-point). With `cut_grass`, grass showing
+    through a gap the mask closed over (between his glove and his chest, his
+    arm and his side) is cut out at the end (--cut-grass)."""
     H, W = frame.shape[:2]
     bw, bh = box[2] - box[0], box[3] - box[1]
     cx0, cy0, cx1, cy1 = pad_box(box, W, H, 0.35)
+    # A part marked as him (--add-point) can lie outside the box the pose
+    # model drew (a kicked-back leg it left out): widen the crop to take it in.
+    for px, py in add:
+        r = int(0.2 * body_h)
+        cx0, cy0 = max(0, min(cx0, int(px) - r)), max(0, min(cy0, int(py) - r))
+        cx1, cy1 = min(W, max(cx1, int(px) + r)), min(H, max(cy1, int(py) + r))
     crop = frame[cy0:cy1, cx0:cx1]
     seg.set_image(crop)
     try:
@@ -754,7 +780,9 @@ def segment(seg, frame, box, kp, others, body_h, bg_match=None, add=(), remove=(
         touching = cv2.dilate(m, np.ones((5, 5), np.uint8))
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
         not_white = ~((hsv[..., 1] < 45) & (hsv[..., 2] > 185))
-        grass = ((hsv[..., 0] >= 35) & (hsv[..., 0] <= 85) & (hsv[..., 1] > 20) & (hsv[..., 2] > 40)).astype(np.float32)
+        # Saturated green only: a light grey glove lit by the sun off the
+        # grass is tinted green too, but nowhere near as strongly.
+        grass = ((hsv[..., 0] >= 35) & (hsv[..., 0] <= 85) & (hsv[..., 1] > 60) & (hsv[..., 2] > 40)).astype(np.float32)
         scenery = bg_match[cy0:cy1, cx0:cx1] if bg_match is not None else np.zeros_like(m)
         glove_elbow = L_ELBOW if glove_wrist == L_WRIST else R_ELBOW
         wx, wy, wc = local[glove_wrist]
@@ -799,11 +827,16 @@ def segment(seg, frame, box, kp, others, body_h, bg_match=None, add=(), remove=(
         for px, py in add:
             lx, ly = px - cx0, py - cy0
             r = 0.12 * body_h
-            am = seg.mask([lx - r, ly - r, lx + r, ly + r], [[lx, ly]])
+            # --remove-points near it are negative prompts, and stay out: a
+            # leg recovered against the wall shouldn't bring the wall with it.
+            negs = [(x - cx0, y - cy0) for x, y in remove if abs(x - px) < 2 * r and abs(y - py) < 2 * r]
+            am = seg.mask([lx - r, ly - r, lx + r, ly + r], [(lx, ly)] + negs, [1] + [0] * len(negs))
             if am is None:
                 continue
             zone = np.zeros_like(m)
             cv2.circle(zone, (int(lx), int(ly)), int(0.16 * body_h), 1, -1)
+            for x, y in negs:
+                cv2.circle(zone, (int(x), int(y)), int(0.06 * body_h), 0, -1)
             extra = am & zone & (1 - m)
             n, lab = cv2.connectedComponents(extra, connectivity=8)
             for c in range(1, n):
@@ -811,6 +844,19 @@ def segment(seg, frame, box, kp, others, body_h, bg_match=None, add=(), remove=(
                 inside = 0 <= int(ly) < part.shape[0] and 0 <= int(lx) < part.shape[1] and part[int(ly), int(lx)]
                 if near_him[part].any() or inside:
                     m[part] = 1
+        # What the user marked as not him (--remove-point) and is touching
+        # him (something falling past his leg, dirt seen through a gap):
+        # cut out whatever is under the point on its own and take it away.
+        cut_away = np.zeros_like(m)
+        for px, py in remove:
+            lx, ly = px - cx0, py - cy0
+            r = 0.05 * body_h
+            rm = seg.mask([lx - r, ly - r, lx + r, ly + r], [[lx, ly]])
+            if rm is None:
+                continue
+            zone = np.zeros_like(m)
+            cv2.circle(zone, (int(lx), int(ly)), int(0.07 * body_h), 1, -1)
+            cut_away |= rm & zone
         for om in other_masks:
             take = om & (1 - surely_him)
             if (m & take).sum() < 0.15 * m.sum():
@@ -821,6 +867,8 @@ def segment(seg, frame, box, kp, others, body_h, bg_match=None, add=(), remove=(
     for x, y in add:  # what the user marked as him stays
         cv2.circle(allowed, (int(x - cx0), int(y - cy0)), int(0.16 * body_h), 1, -1)
     m &= allowed
+    if cut_away.sum() < 0.05 * m.sum():
+        m &= 1 - cut_away
     for x, y in remove:
         n, lab = cv2.connectedComponents(m, connectivity=8)
         j = lab[int(np.clip(y - cy0, 0, m.shape[0] - 1)), int(np.clip(x - cx0, 0, m.shape[1] - 1))]
@@ -829,13 +877,19 @@ def segment(seg, frame, box, kp, others, body_h, bg_match=None, add=(), remove=(
     if bg_match is not None:
         band = m & (1 - cv2.erode(m, disk(odd(0.07 * body_h))))
         # Not around his hands (a dark glove against a dark wall or
-        # scoreboard looks like empty background but is him), and not along
-        # his arms and legs (a bare forearm crossing tan infield dirt does
-        # too, and trimming it cuts the arm in two).
+        # scoreboard looks like empty background but is him), not around his
+        # head (a navy cap against a dark green wall: trimmed, its crown comes
+        # out ragged), and not along his arms and legs (a bare forearm
+        # crossing tan infield dirt does too, and trimming it cuts the arm in
+        # two).
         keep = np.zeros_like(m)
         for j in (L_WRIST, R_WRIST):
             if local[j, 2] > 0.05:
                 cv2.circle(keep, (int(local[j, 0]), int(local[j, 1])), int(0.13 * body_h), 1, -1)
+        head = local[:5][local[:5, 2] > 0.3]  # nose, eyes, ears
+        if len(head):
+            hx, hy = head[:, :2].mean(axis=0)
+            cv2.circle(keep, (int(hx), int(hy - 0.03 * body_h)), int(0.1 * body_h), 1, -1)
         for a, b in LIMBS[:8]:  # upper arms, forearms, thighs, shins
             if local[a, 2] > 0.05 and local[b, 2] > 0.05:
                 cv2.line(keep, (int(local[a, 0]), int(local[a, 1])), (int(local[b, 0]), int(local[b, 1])),
@@ -843,17 +897,17 @@ def segment(seg, frame, box, kp, others, body_h, bg_match=None, add=(), remove=(
         trim = band & bg_match[cy0:cy1, cx0:cx1] & (1 - keep)
         if trim.sum() < 0.12 * m.sum():
             m &= 1 - trim
-    m = refine_mask(m, body_h)
+    m = refine_mask(m, body_h, drop=grass_pixels(crop) if cut_grass else None)
     full = np.zeros((H, W), np.uint8)
     full[cy0:cy1, cx0:cx1] = m
     return full
 
 
-def refine_mask(m, body_h):
+def refine_mask(m, body_h, drop=None):
     """Clean a binary mask: strip specks and thin strands (net lines, a
     sliver of a fielder), keep the body and anything sizeable next to it
     (a glove), close the notches a net leaves in the outline, fill pinholes,
-    and smooth the outline."""
+    take away `drop` (grass, see `grass_pixels`), and smooth the outline."""
     m = (m > 0).astype(np.uint8)
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, disk(odd(0.010 * body_h)))
     n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
@@ -873,6 +927,17 @@ def refine_mask(m, body_h):
         x, y, w, h, a = st2[j]
         if a < 0.0008 * body_h * body_h and x > 0 and y > 0 and x + w < m.shape[1] and y + h < m.shape[0]:
             m[lab2 == j] = 1
+    if drop is not None:
+        m &= 1 - drop
+        # What the cut leaves hanging on by a thread (a sliver of arm edge).
+        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, disk(odd(0.006 * body_h)))
+        n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+        if n > 2:
+            big = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+            near = cv2.dilate((lab == big).astype(np.uint8), disk(odd(0.03 * body_h)))
+            for j in range(1, n):
+                if j != big and not (st[j, cv2.CC_STAT_AREA] > 0.01 * st[big, cv2.CC_STAT_AREA] and near[lab == j].any()):
+                    m[lab == j] = 0
     smooth = cv2.GaussianBlur(m.astype(np.float32), (0, 0), max(0.8, 0.004 * body_h))
     return (smooth > 0.5).astype(np.uint8)
 
@@ -1500,7 +1565,7 @@ def main(argv=None):
             match = background_match(small[i], cams[i], bg, to_small, (frame.shape[1], frame.shape[0]))
         mask = segment(seg, frame, box, kp, others, body_h, match,
                        add_points.get(n + 1, ()), remove_points.get(n + 1, ()),
-                       glove_wrist=L_WRIST if args.throws == "R" else R_WRIST)
+                       glove_wrist=L_WRIST if args.throws == "R" else R_WRIST, cut_grass=args.cut_grass)
         if not mask.any():
             sys.exit(f"empty mask at t={times[i]:.3f}s")
         cam_full = to_full @ cams[i] @ to_small
@@ -1588,6 +1653,7 @@ def main(argv=None):
                    for n, i in enumerate(keys)],
         "camera_unsure_at": [round(float(times[i]), 3) for i in weak],
         "add_points": args.add_point, "remove_points": args.remove_point, "cut_strips": args.cut_strip,
+        "cut_grass": args.cut_grass, "despill": args.despill, "denet": args.denet,
     }
     with open(os.path.join(args.out, "sprites.json"), "w") as f:
         json.dump(meta, f, indent=2)
