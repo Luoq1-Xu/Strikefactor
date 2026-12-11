@@ -1125,6 +1125,20 @@ class Game:
         self.banner.hide_banner()
         self.state_manager.change_state('mode_select')
 
+    def enter_stats(self):
+        """Open the STATS screen (your Arcade history) from the main menu."""
+        self.menu_state = 'stats'
+        self.state_manager.change_state('stats')
+
+    def exit_stats(self):
+        """Back from STATS to the main menu.
+
+        Not `return_to_mode_select`: STATS only reads, and there is no
+        session to tear down, so nothing needs saving on the way out.
+        """
+        self.menu_state = 'mode_select'
+        self.state_manager.change_state('mode_select')
+
     def set_difficulty(self, difficulty_level):
         """Set the difficulty level."""
         self.settings_manager.set_difficulty(difficulty_level)

@@ -77,10 +77,16 @@ def sac_fly_sql(columns):
     return f"({' OR '.join(clauses)})" if clauses else "0"
 
 
-def load_pitches(db_path=None):
-    """Full pitches table as a DataFrame with derived analysis columns."""
+def load_pitches(db_path=None, *, fresh=False):
+    """Full pitches table as a DataFrame with derived analysis columns.
+
+    Cached per database for the life of the process, which suits a one-shot
+    report. The game reads it while it is still writing to it (the STATS
+    screen), so ``fresh=True`` reads the table again and replaces the cached
+    frame, and a `Context` built afterwards sees the new rows.
+    """
     key = ("pitches", db_path or DB_PATH)
-    if key in _cache:
+    if key in _cache and not fresh:
         return _cache[key]
 
     with connect(db_path) as conn:

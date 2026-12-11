@@ -22,6 +22,7 @@ from .game_states import (
     SummaryState,
     VisualizationState,
 )
+from .stats_state import StatsState
 
 
 class GameStateManager:
@@ -58,7 +59,8 @@ class GameStateManager:
             'gameday': GameDayState(self.game),
             'gameday_transition': GameDayTransitionState(self.game),
             'gameday_resume': GameDayResumeState(self.game),
-            'gameday_history': GameDayHistoryState(self.game)
+            'gameday_history': GameDayHistoryState(self.game),
+            'stats': StatsState(self.game),
         }
         
     def change_state(self, state_name: str):

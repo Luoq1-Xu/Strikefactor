@@ -65,9 +65,9 @@ class GameState(ABC):
 
 
 class ModeSelectState(GameState):
-    """The main menu: the three modes, and the way into settings."""
+    """The main menu: the three modes, your stats, and the way into settings."""
 
-    # (action id, title, one line on what the mode is)
+    # (action id, title, one line on what the row opens)
     MODES = [
         ('arcade_mode', "ARCADE",
          "ONE INNING AGAINST THE PITCHER YOU PICK"),
@@ -75,11 +75,14 @@ class ModeSelectState(GameState):
          "A FULL NINE-INNING GAME AGAINST A PITCHING STAFF"),
         ('sandbox_mode', "SANDBOX",
          "CHOOSE THE PITCHES YOU SEE · NO LIMIT ON OUTS"),
+        ('stats', "STATS",
+         "YOUR ARCADE BATTING AND EVERY PITCHER YOU'VE FACED"),
     ]
     _ACTIONS = {
         'arcade_mode': 'enter_arcade_mode',
         'gameday': 'enter_gameday_mode',
         'sandbox_mode': 'enter_sandbox_mode',
+        'stats': 'enter_stats',
         'settings': 'enter_settings_menu',
     }
 

@@ -125,6 +125,69 @@ def _sandbox_shown_again(game):
     game.enter_gameday_mode()
 
 
+# Each pitcher's arsenal as the database stores its name, for the made-up
+# Arcade history the STATS scenes draw.
+_STATS_ARSENALS = {
+    'chrissale': ('FF', 'SL', 'CH', 'SI'),
+    'jacobdegrom': ('FF', 'SL', 'CB', 'CH'),
+    'Yamamoto': ('FF', 'FS', 'CB', 'FC', 'SI'),
+    'rokisasaki': ('FF', 'FS', 'SL'),
+    'shanemcclanahan': ('FF', 'CB', 'SL', 'CH'),
+}
+_SWING_RESULTS = (('strike', 30), ('foul', 25), ('SINGLE', 9), ('DOUBLE', 3),
+                  ('HOME RUN', 3), ('GROUNDOUT', 12), ('FLYOUT', 8),
+                  ('strikeout', 10))
+
+
+def _seed_arcade_history(game, per_pitcher=160):
+    """Write a seeded, made-up Arcade history into the scratch database.
+
+    No scene throws an Arcade pitch, so without this STATS would only ever
+    show its empty state. Misiorowski is left out, so his tab shows the
+    never-faced message. Its own RNG, so the scenes before it are unchanged.
+    """
+    from strikefactor.data.pitch_database import PitchDatabaseService
+
+    rng = random.Random(SEED)
+    db = PitchDatabaseService.get_instance().db
+    outcomes, weights = zip(*_SWING_RESULTS)
+    rows = []
+    for name, arsenal in _STATS_ARSENALS.items():
+        for i in range(per_pitcher):
+            x, z = rng.gauss(0.0, 0.75), rng.gauss(2.4, 0.75)
+            in_zone = abs(x) <= 0.83 and 1.5 <= z <= 3.5
+            swing = rng.random() < (0.75 if in_zone else 0.35)
+            outcome = (rng.choices(outcomes, weights)[0] if swing
+                       else ('strike' if in_zone else 'ball'))
+            code = rng.choice(arsenal)
+            rows.append((f"snap-{name}-{i}", f"snap-{name}-{i // 12}",
+                         ('amateur', 'professional')[i % 5 == 0],
+                         f"2026-11-{1 + i // 8:02d}T12:00:{i % 60:02d}",
+                         name, code, 96.0 if code in ('FF', 'SI') else 84.0,
+                         x, z, int(swing), outcome))
+    with db.conn:
+        db.conn.executemany(
+            "INSERT INTO pitches (pitch_id, session_id, game_id, game_mode, "
+            "difficulty, created_at, pitcher_name, pitch_type, speed_mph, "
+            "plate_x_ft, plate_z_ft, balls_before, strikes_before, batter_hand, "
+            "swing_type, outcome) "
+            "VALUES (?, 'snapshots', ?, 'arcade', ?, ?, ?, ?, ?, ?, ?, 0, 0, "
+            "'R', ?, ?)", rows)
+
+
+def _stats_you(game):
+    _seed_arcade_history(game)
+    game.return_to_mode_select()
+    game.enter_stats()
+    _state(game).wait_until_loaded()
+
+
+def _stats_pitcher(game):
+    state = _state(game)
+    state.select_tab(1)
+    state.pitch_row = 2
+
+
 SCENES = [
     ('mode_select', lambda g: None, 0),
     ('settings', lambda g: g.enter_settings_menu(), 0),
@@ -163,6 +226,8 @@ SCENES = [
     ('gameday_final', _gameday_final, 0),
     ('gameday_history_list', _gameday_history_list, 0),
     ('gameday_history_detail', _gameday_history_detail, 0),
+    ('stats_you', _stats_you, 0),
+    ('stats_pitcher', _stats_pitcher, 0),
 ]
 
 

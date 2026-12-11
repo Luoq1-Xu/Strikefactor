@@ -13,6 +13,7 @@ import pygame
 import pytest
 
 from strikefactor.gameplay import game_states as gs
+from strikefactor.gameplay.stats_state import StatsState
 from strikefactor.ui import gameday_theme as gdt
 from strikefactor.ui.pitcher_select import CARD_RECT, PitcherSelect
 from strikefactor.ui.settings_panel import KeyBindingsPanel, SettingsPanel
@@ -80,6 +81,12 @@ def _inning_end(revealed=True):
     return state
 
 
+def _stats(tab=0):
+    state = StatsState(_game())
+    state.tab = tab
+    return state
+
+
 def _list(cls, pages=3, page=1, selected=None):
     state = cls(_game())
     state.items = [object()] * (cls.PAGE_SIZE * pages)
@@ -109,6 +116,8 @@ SCREENS = {
     'sandbox_gameplay': lambda: _sandbox().buttons(),
     'sandbox_gameplay_seven_pitches':
         lambda: _sandbox(('FF', 'SI', 'FC', 'SL', 'CU', 'CH', 'FS')).buttons(),
+    'stats_you': lambda: _stats().buttons(),
+    'stats_pitcher': lambda: _stats(tab=1).buttons(),
 }
 
 # Screens whose buttons sit over the field rather than on a menu page. They
@@ -186,9 +195,10 @@ def _press(state, action):
         pygame.MOUSEBUTTONDOWN, button=1, pos=rect.center))
 
 
-def test_the_main_menu_offers_the_three_modes_and_settings():
+def test_the_main_menu_offers_the_three_modes_stats_and_settings():
     actions = [b.action for b in gs.ModeSelectState(_game()).buttons()]
-    assert actions == ['arcade_mode', 'gameday', 'sandbox_mode', 'settings']
+    assert actions == ['arcade_mode', 'gameday', 'sandbox_mode', 'stats',
+                       'settings']
 
 
 def test_every_main_menu_action_maps_to_a_game_method():
@@ -218,10 +228,44 @@ def test_the_main_menu_is_fully_reachable_from_the_keyboard():
 
     game.calls.clear()
     state.enter()
-    for _ in range(3):
+    for _ in range(4):
         state.handle_event(_key(pygame.K_DOWN))
     state.handle_event(_key(pygame.K_RETURN))
     assert game.calls == [('enter_settings_menu',)]
+
+
+@pytest.mark.parametrize('how', ['back', pygame.K_ESCAPE])
+def test_stats_goes_back_to_the_main_menu_without_a_teardown(how):
+    """STATS only reads, so leaving it must not run the session teardown
+    (`return_to_mode_select`), which saves every pitcher's AI."""
+    game = _RecordingGame()
+    state = StatsState(game)
+    if how == 'back':
+        _press(state, how)
+    else:
+        state.handle_event(_key(how))
+    assert game.calls == [('exit_stats',)]
+
+
+def test_stats_tabs_and_difficulty_chips_select_on_click():
+    game = _RecordingGame()
+    state = StatsState(game)
+    _press(state, ('tab', 3))
+    assert state.tab == 3
+    _press(state, ('difficulty', 'amateur'))
+    assert state.difficulty == 'amateur'
+    selected = {b.action for b in state.buttons() if b.selected}
+    assert selected == {('tab', 3), ('difficulty', 'amateur')}
+    assert game.calls == []
+
+
+def test_stats_left_and_right_walk_the_tabs_and_wrap():
+    state = StatsState(_RecordingGame())
+    state.handle_event(_key(pygame.K_LEFT))
+    assert state.tab == len(StatsState.TAB_LABELS) - 1
+    state.handle_event(_key(pygame.K_RIGHT))
+    state.handle_event(_key(pygame.K_RIGHT))
+    assert state.tab == 1
 
 
 def test_gameday_is_a_mode_not_a_button_on_the_arcade_menu():
