@@ -220,6 +220,13 @@ def _outcome_metrics(g):
     }
 
 
+# The game's STATS screen reads both helpers for one slice at a time (you,
+# one pitcher, one pitch type). Published names, so it imports no private
+# ones and these stay the single statement of each rate.
+pitch_metrics = _pitch_metrics
+outcome_metrics = _outcome_metrics
+
+
 def plate_discipline(ctx):
     """One row per pitcher: pitch-level and AB-level rate stats combined."""
     rows = []
