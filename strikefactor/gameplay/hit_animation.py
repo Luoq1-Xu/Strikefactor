@@ -4755,6 +4755,52 @@ class HitAnimation:
             records.append(RetouchRecord(rid, duty.base, duty.departed_s, back, resolution))
         return tuple(records)
 
+    def _first_base_held(self):
+        """Is the runner from first standing on his bag, or on his way back to it?"""
+        runner = self._circuits.get("1")
+        return (runner is not None and runner.stopped_at_s is None and runner.target_base == 1
+                and (bool(runner.pieces) or runner.lead_ft <= 0))
+
+    def _first_pull_up_s(self):
+        """When the batter, still on his first leg, is the spacing short of first."""
+        batter = self._circuits.get("B")
+        if (batter is None or batter.first is None or batter.pieces or batter.run_through_first
+                or batter.first_cutoff_s != math.inf or "1" not in self._circuits):
+            return None
+        return batter.first.time_short_of_first(runner_motion.RUNNER_SPACING_FT)
+
+    def _give_way_at_first(self, now_s):
+        """Keep the batter off first while the runner from first is standing on it.
+
+        With a fly ball in the air that runner may go back to his bag
+        (Manual's Retreat), and the bag is his (OBR 5.06(a)(2)): the two
+        used to stand on it as one marker. The batter pulls up the runner
+        spacing short of it on his line instead, or steps back off it if he
+        got there first, and goes on to it once the runner has left: forced
+        on a drop, sent, or on a home run, waiting until that runner is the
+        spacing past the bag. A catch puts him out where he is.
+        """
+        batter, runner = self._circuits.get("B"), self._circuits.get("1")
+        if (batter is None or batter.first is None or batter.stopped_at_s is not None
+                or batter.target_base != 1):
+            return
+        held = self._first_base_held()
+        spacing = runner_motion.RUNNER_SPACING_FT
+        if batter.giving_way:
+            if not held and (runner is None or runner.stopped_at_s is not None
+                             or runner.progress_ft(now_s) >= 90.0 + spacing):
+                batter.resume_to(1, now_s)
+            return
+        pull_up_s = self._first_pull_up_s()
+        past_spot = pull_up_s is not None and now_s >= pull_up_s - 1e-9
+        on_bag = now_s >= batter.arrival_s and batter.base_at(now_s) >= 1
+        if not held or not (past_spot or on_bag):
+            return
+        line = batter.first
+        batter.give_way(line.position_at(line.time_short_of_first(spacing)), now_s)
+        self._live_running = True
+        self._running_events.append(RunningEvent(now_s, "GIVE WAY", "B", 1))
+
     def _advance_forced_runners(self, now_s):
         """An uncaught fair ball makes the occupied chain advance, even into an out.
 
@@ -5139,6 +5185,7 @@ class HitAnimation:
                 or self._hr_confirmed_s is not None or self._inning_end_s is not None):
             return
         self._advance_forced_runners(now_s)
+        self._give_way_at_first(now_s)
         if self._post_fielding and not self._return_legs and not preparing_return:
             return  # the force play at first owns its existing finish
         # With fewer than two outs, existing runners wait on airborne balls.
@@ -5158,6 +5205,7 @@ class HitAnimation:
                     and (now_s >= r.arrival_s - 0.45 or r.on_lead(now_s))
                     and r.stopped_at_s is None
                     and not r.returning
+                    and not r.giving_way
                     and not (rid == "B" and self._force_turn and r.target_base == 1
                              and now_s < max(self.runner_first_s,
                                  self.play_timing.defense_s if self.play_timing is not None else self.runner_first_s))
@@ -6353,13 +6401,13 @@ class HitAnimation:
         self._hr_confirmed_s = now_s
         self._expire_baserunning(now_s, "home run confirmed")
         self._running_events.append(RunningEvent(now_s, "HOME RUN CONFIRMED"))
-        for route in self._circuits.values():
-            if route.returning:
-                route.resume_to(route.base_at(now_s) + 1, now_s)
-            while route.target_base < 4:
-                # Off his lead there is no arrival to round from; he goes now.
-                route.commit_next(now_s if route.on_lead(now_s)
-                                  else max(now_s, route.arrival_s - 0.45))
+        # Lead runner first: each one behind trails the route just set for
+        # the runner in front of him, and never passes it.
+        ahead = None
+        for route in sorted(self._circuits.values(), key=lambda r: r.start_base, reverse=True):
+            runner_motion.run_home(route, now_s, ahead=ahead)
+            if route.stopped_at_s is None:
+                ahead = route
 
     def update(self, current_time):
         if self.start_time is None:
@@ -6373,6 +6421,9 @@ class HitAnimation:
             boundaries = []
             if self._hr_fence_ms is not None and self._hr_confirmed_s is None:
                 boundaries.append(self._hr_fence_ms)
+            pull_up_s = self._first_pull_up_s()
+            if pull_up_s is not None and self._first_base_held():
+                boundaries.append(self._anim_ms(pull_up_s))
             run_through_s = self._first_base_run_through_end_s()
             if run_through_s is not None and self._post_fielding:
                 boundaries.extend((self._anim_ms(self.runner.arrival_s), self._anim_ms(run_through_s)))
