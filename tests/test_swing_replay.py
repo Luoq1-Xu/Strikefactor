@@ -775,8 +775,8 @@ def test_every_swing_outcome_renders(overlay, made_contact, outcome):
 
 @pytest.mark.parametrize("ms", [-90.0, -30.0, 0.0, 30.0, 90.0])
 @pytest.mark.parametrize("hand", ["R", "L"])
-def test_both_views_render_across_the_timing_range(overlay, ms, hand):
-    for view in (0, 1):
+def test_every_view_renders_across_the_timing_range(overlay, ms, hand):
+    for view in sro._VIEWS:
         _run_view(overlay, make_record(ms, hand=hand), view, ms=960)
 
 
@@ -895,12 +895,12 @@ def test_the_frame_holds_everything_it_draws(overlay, ms):
 
 
 @pytest.mark.slow
-def test_a_struck_swing_renders_in_both_views(overlay):
+def test_a_struck_swing_renders_in_every_view(overlay):
     """Including the reach annotation, which only exists on a real contact —
     every other overlay test runs the whiff path, where `contact` is None."""
     for ms in (-40.0, 0.0, 40.0):
         rec, _ = struck_record(ms)
-        for view in (0, 1):
+        for view in sro._VIEWS:
             overlay.trigger(record=rec)
             overlay._view = view
             _run(overlay, rec)
@@ -980,9 +980,114 @@ def test_the_batter_stands_on_their_own_side_of_the_plate(overlay, hand, expect_
     assert (overlay._project(knob)[0] < plate[0]) is expect_left
 
 
+# ---- The umpire camera ------------------------------------------------------
+
+def test_tab_cycles_side_overhead_umpire_and_back(overlay):
+    """UMPIRE is appended, so the first press still lands on OVERHEAD."""
+    overlay.trigger(record=make_record())
+    seen = [overlay.camera_name]
+    for _ in range(3):
+        overlay.toggle_camera()
+        seen.append(overlay.camera_name)
+    assert seen == ["SIDE", "OVERHEAD", "UMPIRE", "SIDE"]
+
+
+@pytest.mark.parametrize("hand,expect_left", [("R", True), ("L", False)])
+def test_the_umpire_camera_faces_the_pitcher_from_behind_the_plate(
+        overlay, hand, expect_left):
+    """Third base on the left, up is up, and the batter in their own box —
+    the picture the player has in the at-bat. And the zone is in the middle
+    of the frame across, wherever the swing went."""
+    rec = make_record(hand=hand)
+    overlay.trigger(record=rec)
+    overlay._view = sro._VIEW_UMPIRE
+    third = overlay._project((3.0, 0.0, 2.5))
+    first = overlay._project((-3.0, 0.0, 2.5))
+    assert third[0] < first[0]
+    assert overlay._project((0.0, 0.0, 4.0))[1] < overlay._project((0.0, 0.0, 1.0))[1]
+    knob = rec.bat_swing().state_at(bat_path.SWING_DURATION_S).knob_ft
+    plate = overlay._project((0.0, 0.0, 2.5))
+    assert (overlay._project(knob)[0] < plate[0]) is expect_left
+    assert plate[0] == pytest.approx(overlay._view_rect().centerx, abs=1.0)
+    label = overlay._axis_label()
+    assert label.startswith("UMPIRE") and "<- 3B" in label
+
+
+def test_the_umpire_camera_stands_where_the_at_bat_camera_does(overlay):
+    """The same place and the same perspective as `DEFAULT_CAMERA`, scaled to
+    true proportions: every point lands where the game's camera puts it, up to
+    one scale and offset per axis. Checked along the pitch and over the bat,
+    which between them run from ~25 ft out to several feet behind the plate,
+    so a camera at the wrong distance or eye height cannot pass."""
+    rec, _ = struck_record(0.0)
+    overlay.trigger(record=rec)
+    overlay._view = sro._VIEW_UMPIRE
+    swing = rec.bat_swing()
+    points = [rec.ball_at(t) for t in (rec.clip_end_s - 0.2, rec.clip_end_s - 0.1,
+                                       rec.clip_end_s)]
+    for t in (0.0, 0.5 * bat_path.SWING_DURATION_S, bat_path.SWING_DURATION_S):
+        state = swing.state_at(t)
+        points += [state.knob_ft, state.barrel_ft]
+    sx, sy = overlay._px_per_ft()
+    cam = DEFAULT_CAMERA
+    # The game's px/ft at the plate, per axis; the replay's is one number.
+    want_x = sx / (cam.scale_x / cam.cam_dist)
+    want_y = sy / (cam.scale_y / cam.cam_dist)
+    centre = overlay._project((0.0, 0.0, cam.cam_height))
+    game_centre = cam.project(0.0, 0.0, cam.cam_height)
+    for p in points:
+        assert p[1] + cam.cam_dist > 0
+        mine, theirs = overlay._project(p), cam.project(*p)
+        if abs(theirs[0] - game_centre[0]) > 1.0:
+            assert ((mine[0] - centre[0]) / (theirs[0] - game_centre[0])
+                    == pytest.approx(want_x))
+        if abs(theirs[1] - game_centre[1]) > 1.0:
+            assert ((mine[1] - centre[1]) / (theirs[1] - game_centre[1])
+                    == pytest.approx(want_y))
+
+
+def test_nearer_the_umpire_camera_is_drawn_larger(overlay):
+    """Perspective applies to sizes exactly as to positions. A ball drawn at
+    its plate size while its centre moved would open daylight at a real touch
+    in front of the plate, and close it at one behind."""
+    overlay.trigger(record=make_record())
+    overlay._view = sro._VIEW_UMPIRE
+    r = bat_contact.BALL_RADIUS_FT
+    behind, plate, out_front = (overlay._projected_radius(r, y)[0]
+                                for y in (-4.0, 0.0, 10.0))
+    assert behind > plate > out_front
+    assert plate == pytest.approx(r * overlay._px_per_ft()[0])
+    centre = overlay._project((0.0, 0.0, DEFAULT_CAMERA.cam_height))
+    near = overlay._project((1.0, -4.0, DEFAULT_CAMERA.cam_height))
+    far = overlay._project((1.0, 10.0, DEFAULT_CAMERA.cam_height))
+    assert abs(near[0] - centre[0]) / abs(far[0] - centre[0]) == pytest.approx(
+        overlay._projected_radius(r, -4.0)[0] / out_front)
+
+
+@pytest.mark.parametrize("hand", ["R", "L"])
+@pytest.mark.parametrize("ms", [-90.0, -40.0, 0.0, 40.0, 90.0])
+def test_the_umpire_frame_holds_the_whole_swing(overlay, ms, hand):
+    """Height binds this view's scale, so it is framed on what is drawn: every
+    bat the clip shows (the loaded barrel stands nearly 7 ft up), the ball
+    where the clip ends, and the plate and zone it is all read against."""
+    rec = make_record(ms, hand=hand)
+    overlay.trigger(record=rec)
+    overlay._view = sro._VIEW_UMPIRE
+    rect = overlay._view_rect()
+    t_end = overlay._swing_t(rec.clip_end_s)
+    for i in range(41):
+        state = overlay._swing.state_at(t_end * i / 40)
+        for point in (state.knob_ft, state.barrel_ft):
+            assert rect.collidepoint(overlay._project(point))
+    points = [rec.ball_at(rec.clip_end_s)] + overlay._plate_outline_ft()
+    points += [(x, 0.0, z) for x in sro._STRIKE_ZONE_X for z in sro._STRIKE_ZONE_Z]
+    for point in points:
+        assert rect.collidepoint(overlay._project(point))
+
+
 # ---- The bat is drawn as a bat ----------------------------------------------
 
-@pytest.mark.parametrize("view", [0, 1])
+@pytest.mark.parametrize("view", sro._VIEWS)
 def test_collision_and_rendering_share_the_same_bat_stations(overlay, view):
     rec = make_record(-21.0)
     overlay.trigger(record=rec)
@@ -995,7 +1100,7 @@ def test_collision_and_rendering_share_the_same_bat_stations(overlay, view):
     assert overlay._project(hi) in centres
 
 
-@pytest.mark.parametrize("view", [0, 1])
+@pytest.mark.parametrize("view", sro._VIEWS)
 def test_projected_bat_radii_follow_each_view_axis(overlay, view):
     rec = make_record(-21.0)
     overlay.trigger(record=rec)
@@ -1018,7 +1123,7 @@ def test_a_bat_pointed_at_the_camera_still_draws(overlay):
     assert surface.get_bounding_rect().width > 0
 
 
-@pytest.mark.parametrize("view", [0, 1])
+@pytest.mark.parametrize("view", sro._VIEWS)
 @pytest.mark.parametrize("ms", [-40.0, -20.0, 0.0, 20.0, 40.0])
 def test_first_touch_has_adjacent_bat_and_ball_pixels(overlay, view, ms):
     """The screenshot-level invariant: a hit cannot render as a whiff."""
@@ -1059,7 +1164,7 @@ def _lit_bounds(surface):
 
 
 @pytest.mark.parametrize("ms", [-90.0, -21.0, 90.0])
-@pytest.mark.parametrize("view", [0, 1])
+@pytest.mark.parametrize("view", sro._VIEWS)
 def test_nothing_is_drawn_outside_the_panel(overlay, ms, view):
     """The views clip to their own rect. A bat that met the ball 9 ft out
     front runs off the end of the field of view, and without the clip it
@@ -1077,7 +1182,7 @@ def test_nothing_is_drawn_outside_the_panel(overlay, ms, view):
 
 # ---- One scale per view -----------------------------------------------------
 
-@pytest.mark.parametrize("view", [0, 1])
+@pytest.mark.parametrize("view", sro._VIEWS)
 @pytest.mark.parametrize("ms", [-40.0, 0.0, 40.0])
 def test_a_foot_is_a_foot_along_both_axes(overlay, view, ms):
     """OVERHEAD used to fit 11 ft of width into 1072 px and 14 ft of depth
@@ -1095,9 +1200,13 @@ def test_a_foot_is_a_foot_along_both_axes(overlay, view, ms):
     if view == 0:
         across = overlay._project((0.0, 1.0, 1.0))
         up = overlay._project((0.0, 0.0, 2.0))
-    else:
+    elif view == 1:
         across = overlay._project((1.0, 0.0, 1.0))
         up = overlay._project((0.0, 1.0, 1.0))
+    else:
+        # On the plate, where UMPIRE's one scale is stated.
+        across = overlay._project((1.0, 0.0, 1.0))
+        up = overlay._project((0.0, 0.0, 2.0))
     assert math.dist(origin, across) == pytest.approx(sx)
     assert math.dist(origin, up) == pytest.approx(sx)
 
@@ -1123,7 +1232,7 @@ def test_a_bat_across_the_plate_is_as_long_as_one_pointing_at_the_mound(overlay)
     assert drawn(across) == pytest.approx(length * overlay._px_per_ft()[0])
 
 
-@pytest.mark.parametrize("view", [0, 1])
+@pytest.mark.parametrize("view", sro._VIEWS)
 def test_isotropy_is_bought_with_field_of_view_not_by_shrinking(overlay, view):
     """Along the binding axis the window is exactly the range the view has to
     hold, and the other axis only ever comes back wider. A fit that shrank
@@ -1136,6 +1245,10 @@ def test_isotropy_is_bought_with_field_of_view_not_by_shrinking(overlay, view):
     if view == 1:
         assert (v_lo, v_hi) == pytest.approx((lo, hi))
         assert h_hi - h_lo >= sro._OVER_X_RANGE[1] - sro._OVER_X_RANGE[0]
+    elif view == 2:
+        (need_h_lo, need_h_hi), need_v = overlay._umpire_ranges()
+        assert (v_lo, v_hi) == pytest.approx(need_v)
+        assert h_hi - h_lo >= need_h_hi - need_h_lo
     else:
         assert (v_lo, v_hi) == pytest.approx(sro._SIDE_Z_RANGE)
         assert h_hi - h_lo >= hi - lo
@@ -1424,7 +1537,7 @@ def test_a_ball_met_behind_the_plate_is_framed_and_reported(overlay, hand,
         return real(screen, text, font, pos, color, align)
 
     monkeypatch.setattr(sro.gdt, "blit_text", spy)
-    for view in (0, 1):
+    for view in sro._VIEWS:
         overlay.trigger(record=rec)
         overlay._view = view
         lo, hi = overlay._depth_range()

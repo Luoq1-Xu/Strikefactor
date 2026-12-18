@@ -28,10 +28,11 @@ remain visible above every view.
 Shared transport: play/pause, restart, seekable timeline with event snapping,
 previous/next event, three view-specific speeds and loop. Space restarts from a
 finished clip. Left/Right scrub in source-time increments, Home/End seek to the
-boundaries, 1/2/3 choose the labelled speed. Tab or the camera button toggles
-Swing's side/overhead view without resetting playback. Remapped view shortcuts
-win over local transport shortcuts (except close); conflicting local hints are
-suppressed and all those controls remain available as buttons.
+boundaries, 1/2/3 choose the labelled speed. Tab or the camera button cycles
+Swing's side, overhead and umpire (behind-the-plate) views without resetting
+playback. Remapped view shortcuts win over local transport shortcuts (except
+close); conflicting local hints are suppressed and all those controls remain
+available as buttons.
 
 Each view retains its own playback position, speed and loop state when switching
 away and back. Changing the focused pitch does not restart a trajectory

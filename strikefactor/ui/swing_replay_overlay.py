@@ -10,12 +10,16 @@ record's geometry and `render_review()` samples it at the workspace's pitch
 time. The workspace owns playback, camera controls and modal input; this
 renderer draws only the swing and its diagnostics using `gameday_theme`.
 
-**Two views, one source.** SIDE looks down the world x axis, so the horizontal
-screen axis is `y` (feet from the plate) and the timing error appears as
-literal horizontal separation between barrel and ball — that is the whole
-reason this view exists. OVERHEAD looks down z and shows the barrel sweeping
-across the plate, which is where pull-versus-oppo contact reads. Both project
-from the same world-feet models, so they cannot tell different stories.
+**Three views, one source.** SIDE looks down the world x axis, so the
+horizontal screen axis is `y` (feet from the plate) and the timing error
+appears as literal horizontal separation between barrel and ball — that is the
+whole reason this view exists. OVERHEAD looks down z and shows the barrel
+sweeping across the plate, which is where pull-versus-oppo contact reads.
+UMPIRE looks up the y axis from behind the plate, the way the player faces the
+pitch, and is where *location* reads: whether the barrel got down to the
+ball's height and out to its side of the plate, against the zone the pitch was
+called in. All three project from the same world-feet models, so they cannot
+tell different stories.
 
 **Both views are seen from a real place, and both used to be mirror images of
 it.** The world's `+x` is the third-base side (a right-hander's spine is at
@@ -43,12 +47,23 @@ phone are both on the open side. OVERHEAD does *not* flip: a bird's eye has no
 open side, and keeping 3B left / 1B right shared with the hit animation means
 the spray ray reads the same way in both.
 
-**The projections are deliberately separate from the game's camera.** The
+**SIDE and OVERHEAD are deliberately separate from the game's camera.** The
 `UmpireCamera` is a perspective projection from behind the plate; a bat path
 seen from there sweeps almost entirely toward the viewer, which is exactly the
-axis the analysis is about. These are plain orthographic feet-to-pixel maps,
-and the conversion happens in one place per view (`_project`) so no drawing
-code ever handles a raw pixel scale.
+axis the timing analysis is about. Those two are plain orthographic
+feet-to-pixel maps, and the conversion happens in one place (`_project`, via
+`_screen_ft`) so no drawing code ever handles a raw pixel scale.
+
+**UMPIRE is the game's camera, on purpose.** It stands where `DEFAULT_CAMERA`
+stands — 30 ft behind the plate, eye at the zone's midpoint — and keeps its
+perspective, so the pitch comes in growing exactly as it did in the at-bat and
+the zone sits where the player is used to judging it. Being 30 ft back, the
+perspective is mild near the plate (the loaded bat, ~4 ft behind it, is drawn
+15% larger), but it is the depth cue that lets a bat sweeping toward the
+viewer read as one. It takes the camera's *position* and not its pixel
+scales: `DEFAULT_CAMERA` draws a foot 22% wider than it draws one tall (its
+zone is 130 x 150 px for 17 x 24 in), and a rigid bat turning under that
+stretch changes length as it turns.
 
 **A foot is a foot in every direction, in both views.** Each view has one
 scale, shared by its two axes (`_fit_isotropic`): the axis with the least room
@@ -62,7 +77,10 @@ the same fault at 1.6:1. The isotropic OVERHEAD window shows some 30 ft of
 field either side of the plate, so the batter's boxes and the foul lines are
 drawn in it — that is what makes the width read as a field rather than as the
 picture having shrunk, and it puts the spray ray's fair-or-foul against the
-lines it is a verdict about.
+lines it is a verdict about. UMPIRE keeps the one scale too, stated at the
+plate; perspective is the single, deliberate exception, and the radii of the
+ball and the bat shrink with distance by the same factor as their positions
+(`_depth_scale`), so a touch in the world is still a touch on the screen.
 
 **The clip ends when the bat and the ball met, not when the barrel arrived.**
 Those are two different instants on any swing that was not squared up:
@@ -120,6 +138,7 @@ import pygame
 from strikefactor import outcomes
 from strikefactor.gameplay import bat_contact, bat_path, spray
 from strikefactor.ui import gameday_theme as gdt
+from strikefactor.utils.pitch_physics import DEFAULT_CAMERA
 
 # --- Internal presentation clock, cumulative ms ------------------------------
 # `render_review` maps the workspace's pitch time onto this scale. The start
@@ -154,6 +173,25 @@ _REPLAY_TAIL_S = 0.0
 
 _VIEW_SIDE = 0
 _VIEW_OVERHEAD = 1
+_VIEW_UMPIRE = 2
+# TAB order. UMPIRE is appended rather than slotted in, so the first press
+# still lands on OVERHEAD for anyone who learned the two-view toggle.
+_VIEWS = (_VIEW_SIDE, _VIEW_OVERHEAD, _VIEW_UMPIRE)
+CAMERA_NAMES = ("SIDE", "OVERHEAD", "UMPIRE")
+
+# --- The umpire camera -------------------------------------------------------
+# Read off the game's own camera rather than restated, so the replay stands
+# where the at-bat did if that camera is ever recalibrated.
+_UMP_CAM_DIST_FT = DEFAULT_CAMERA.cam_dist
+_UMP_EYE_Z_FT = DEFAULT_CAMERA.cam_height
+# Margin around what the frame has to hold, in feet at the plate. Height binds
+# this view's scale, so the margin is a direct cost: at 1.5 ft (the depth
+# margin) the swing would be drawn a fifth smaller for empty sky.
+_UMP_MARGIN_FT = 0.5
+# How far the foul lines are drawn: to the corner of an ordinary park. Seen
+# from behind the plate they run off toward the horizon, and the view's clip
+# trims them wherever they leave the frame.
+_UMP_FOUL_LINE_FT = 330.0
 
 # --- Field of view, in feet --------------------------------------------------
 # These are the ranges each view *must* hold; `_fit_isotropic` then widens
@@ -250,6 +288,17 @@ def _fit_isotropic(h_range, v_range, width_px, height_px):
     return widen(h_range, width_px), widen(v_range, height_px)
 
 
+def _umpire_scale(y_ft):
+    """How much larger a point `y_ft` in front of the plate is drawn than one
+    on it, from the umpire camera: 1 at the plate, more toward the camera.
+
+    The same ratio `UmpireCamera.project` divides by. Floored a foot in front
+    of the lens, which nothing the replay draws comes near — the deepest late
+    swing leaves the ball about 11 ft past the plate, 19 ft from the camera.
+    """
+    return _UMP_CAM_DIST_FT / max(1.0, _UMP_CAM_DIST_FT + y_ft)
+
+
 def _exit_point(a, b, rect):
     """Where the segment `a -> b` leaves `rect`; `b` itself if it never does.
 
@@ -307,6 +356,7 @@ class SwingReplayOverlay:
         self._swing = None
         self._ghost = None   # a BatState, not a second swing — see _draw_ghost
         self._depth_span = None
+        self._umpire_span = None
         self._frames = None   # per-view isotropic windows, see _compute_frame
         # Per-swing phase boundaries, set by `_compute_phases` at `trigger`.
         # Defaulted so the clock methods are total even with no record open.
@@ -338,8 +388,8 @@ class SwingReplayOverlay:
         self._ghost = record.bat_state_at_ball_arrival()
         self._replay_end_ms = self._compute_phases()
         self._depth_span = self._compute_depth_range()
-        self._frames = {view: self._compute_frame(view)
-                        for view in (_VIEW_SIDE, _VIEW_OVERHEAD)}
+        self._umpire_span = self._compute_umpire_ranges()
+        self._frames = {view: self._compute_frame(view) for view in _VIEWS}
         # Warmed here rather than on the first frame that draws the bands:
         # measuring them re-sweeps the swing about 26 times, which is a
         # visible stutter partway through an already-running replay.
@@ -468,13 +518,55 @@ class SwingReplayOverlay:
         rec = self._record
         marks = [rec.struck_depth_ft, rec.barrel_depth_ft,
                  rec.ball_at(rec.clip_end_s)[1]]
-        t_end = self._swing_t(rec.clip_end_s)
-        for i in range(_FRAME_TRACK_SAMPLES + 1):
-            state = self._swing.state_at(t_end * i / _FRAME_TRACK_SAMPLES)
+        for state in self._framed_bat_states():
             marks += [state.knob_ft[1], state.barrel_ft[1]]
-        marks += [self._ghost.knob_ft[1], self._ghost.barrel_ft[1]]
         return (min([_MIN_DEPTH_RANGE[0]] + [d - _DEPTH_MARGIN_FT for d in marks]),
                 max([_MIN_DEPTH_RANGE[1]] + [d + _DEPTH_MARGIN_FT for d in marks]))
+
+    def _framed_bat_states(self):
+        """Every bat a frame has to hold: the swing, sampled as far as the
+        clip runs, and the ghost. One list for the depth range and the umpire
+        frame, so the two views cannot disagree about which bats are drawn."""
+        t_end = self._swing_t(self._record.clip_end_s)
+        states = [self._swing.state_at(t_end * i / _FRAME_TRACK_SAMPLES)
+                  for i in range(_FRAME_TRACK_SAMPLES + 1)]
+        states.append(self._ghost)
+        return states
+
+    def _umpire_ranges(self):
+        """What the UMPIRE view must hold — see `_compute_umpire_ranges`."""
+        return self._umpire_span
+
+    def _compute_umpire_ranges(self):
+        """The UMPIRE view's required window, in feet at the plate along the
+        screen's axes: `((h_lo, h_hi), (v_lo, v_hi))`.
+
+        Framed per swing on what is drawn, like the depth range and for the
+        same reason: the loaded barrel stands nearly 7 ft up, and a late swing
+        carries the ball well past the plate toward the camera, where
+        perspective draws it lower and larger. The strike zone and the plate
+        are always in it, since they are what this view is read against.
+
+        **Symmetric about the plate across.** The swing lives on the batter's
+        side, and a window centred on it would push the zone off the middle of
+        the picture — the one thing that has to stay where the player expects
+        it. Height binds this view's scale, so the extra width costs nothing.
+
+        Computed at `trigger`, because `_compute_frame` asks for it on every
+        resize and it cannot change while a record is open.
+        """
+        rec = self._record
+        points = [p for state in self._framed_bat_states()
+                  for p in (state.knob_ft, state.barrel_ft)]
+        points += [rec.ball_at(rec.clip_end_s), rec.ball_at(rec.bat_arrival_s),
+                   self._swing.contact_ft]
+        points += self._plate_outline_ft()
+        points += [(x, 0.0, z) for x in _STRIKE_ZONE_X for z in _STRIKE_ZONE_Z]
+        hv = [self._screen_ft(p, _VIEW_UMPIRE) for p in points]
+        half = max(abs(h) for h, _ in hv) + _UMP_MARGIN_FT
+        heights = [v for _, v in hv]
+        return ((-half, half),
+                (min(heights) - _UMP_MARGIN_FT, max(heights) + _UMP_MARGIN_FT))
 
     def _side_camera_x(self):
         """Which foul line the SIDE camera stands on, as the sign of world x.
@@ -509,47 +601,75 @@ class SwingReplayOverlay:
         has the long side of the rect and so is the one that gets widened.
         OVERHEAD must hold `_OVER_X_RANGE` across and the depth range up, and
         there depth is on the short side and sets the scale, which is why
-        `_compute_depth_range` frames tightly. Both are computed at `trigger`
-        for both views, since `_project` asks on every point and TAB can
+        `_compute_depth_range` frames tightly. UMPIRE must hold
+        `_umpire_ranges`, and height binds. All are computed at `trigger`
+        for every view, since `_project` asks on every point and TAB can
         switch views mid-replay.
         """
         rect = self._view_rect()
+        return _fit_isotropic(*self._required_ranges(view),
+                              rect.width, rect.height)
+
+    def _required_ranges(self, view):
+        """What `view` must hold, as `(h_range, v_range)` in feet along the
+        screen's own axes, before `_fit_isotropic` widens one of them."""
         lo, hi = self._depth_range()
         if view == _VIEW_SIDE:
             # One sign, applied to the range here and to the point in
-            # `_project`, so the two can never disagree about which way is
+            # `_screen_ft`, so the two can never disagree about which way is
             # which.
             sign = -self._side_camera_x()
-            h_range = tuple(sorted((sign * lo, sign * hi)))
-            v_range = _SIDE_Z_RANGE
-        else:
-            h_range = (-_OVER_X_RANGE[1], -_OVER_X_RANGE[0])
-            v_range = (lo, hi)
-        return _fit_isotropic(h_range, v_range, rect.width, rect.height)
+            return tuple(sorted((sign * lo, sign * hi))), _SIDE_Z_RANGE
+        if view == _VIEW_OVERHEAD:
+            return (-_OVER_X_RANGE[1], -_OVER_X_RANGE[0]), (lo, hi)
+        return self._umpire_ranges()
 
     def _frame_ft(self):
         """The active view's window — see `_compute_frame`."""
         return self._frames[self._view]
 
-    def _project(self, point_ft):
-        """World feet to screen pixels for the active view.
+    def _screen_ft(self, point_ft, view=None):
+        """World feet to feet along `view`'s screen axes (default: the active
+        view), `(across, up)`. Everything but the pixel scale.
 
-        The single crossing from feet to pixels. Both views are orthographic
-        and both flip their vertical axis, since screen y grows downward while
-        every world quantity here grows up or out. Their horizontal axes are
-        oriented so that each camera stands where its label says it does — see
-        the note on mirroring at the top of the module.
+        Each horizontal axis is oriented so that its camera stands where its
+        label says it does — see the note on mirroring at the top of the
+        module.
         """
-        rect = self._view_rect()
+        view = self._view if view is None else view
         x_ft, y_ft, z_ft = point_ft
-        if self._view == _VIEW_SIDE:
+        if view == _VIEW_SIDE:
             # Facing the batter from `_side_camera_x`: from the third-base
             # line the pitcher (+y) is to the left, from first base to the
             # right.
-            h, v = -self._side_camera_x() * y_ft, z_ft
-        else:
+            return -self._side_camera_x() * y_ft, z_ft
+        if view == _VIEW_OVERHEAD:
             # From above: third base (+x) is to the left, the pitcher is up.
-            h, v = -x_ft, y_ft
+            return -x_ft, y_ft
+        # From behind the plate, facing the pitcher: third base (+x) is to
+        # the left, as it is in the at-bat (`UmpireCamera.project` negates x
+        # the same way). Perspective about the camera's eye line, so a point
+        # on the plate is drawn at its true feet and one nearer the camera
+        # further out from the eye, which is what makes it look nearer.
+        k = _umpire_scale(y_ft)
+        return -x_ft * k, _UMP_EYE_Z_FT + (z_ft - _UMP_EYE_Z_FT) * k
+
+    def _depth_scale(self, y_ft):
+        """How much a sphere at depth `y_ft` is magnified in the active view.
+        1 in the two orthographic views; the perspective factor in UMPIRE,
+        where the radius has to shrink with distance exactly as the position
+        does or a real touch opens into daylight on screen."""
+        return _umpire_scale(y_ft) if self._view == _VIEW_UMPIRE else 1.0
+
+    def _project(self, point_ft):
+        """World feet to screen pixels for the active view.
+
+        The single crossing from feet to pixels. Every view flips its vertical
+        axis, since screen y grows downward while every world quantity here
+        grows up or out.
+        """
+        rect = self._view_rect()
+        h, v = self._screen_ft(point_ft)
         (h_lo, h_hi), (v_lo, v_hi) = self._frame_ft()
         px = rect.x + (h - h_lo) / (h_hi - h_lo) * rect.width
         py = rect.bottom - (v - v_lo) / (v_hi - v_lo) * rect.height
@@ -562,16 +682,20 @@ class SwingReplayOverlay:
         handed out as a pair because a projected sphere has a radius along
         each axis and the drawing code asks for both; a test pins them equal.
         They were genuinely different — ~97 px/ft across against ~24 down in
-        OVERHEAD — which is the squash this module no longer has.
+        OVERHEAD — which is the squash this module no longer has. In UMPIRE
+        it is the scale *at the plate*; see `_depth_scale` for elsewhere.
         """
         rect = self._view_rect()
         (h_lo, h_hi), (v_lo, v_hi) = self._frame_ft()
         return (rect.width / (h_hi - h_lo), rect.height / (v_hi - v_lo))
 
-    def _projected_radius(self, radius_ft):
-        """Ellipse radii produced by projecting a world-space sphere."""
+    def _projected_radius(self, radius_ft, depth_ft=0.0):
+        """Ellipse radii produced by projecting a world-space sphere whose
+        centre is `depth_ft` in front of the plate (which only UMPIRE's
+        perspective cares about)."""
         sx, sy = self._px_per_ft()
-        return radius_ft * sx, radius_ft * sy
+        k = self._depth_scale(depth_ft)
+        return radius_ft * sx * k, radius_ft * sy * k
 
     def _bat_ellipses(self, state, extra_fracs=()):
         """Project the shared swept-sphere bat used by collision.
@@ -596,6 +720,7 @@ class SwingReplayOverlay:
         result = []
         for frac in fractions:
             centre, radius = bat_path.bat_solid_point(state, frac)
+            radius *= self._depth_scale(centre[1])
             result.append((self._project(centre), (radius * sx, radius * sy)))
         return result
 
@@ -615,11 +740,18 @@ class SwingReplayOverlay:
 
     @property
     def camera(self):
-        """Which of the two cameras is live (`_VIEW_SIDE` / `_VIEW_OVERHEAD`)."""
+        """Which camera is live: `_VIEW_SIDE`, `_VIEW_OVERHEAD` or
+        `_VIEW_UMPIRE`."""
         return self._view
 
+    @property
+    def camera_name(self):
+        """The live camera's name, as the workspace's camera button shows it."""
+        return CAMERA_NAMES[self._view]
+
     def toggle_camera(self):
-        self._view = 1 - self._view
+        """The next camera in `_VIEWS`, wrapping."""
+        self._view = _VIEWS[(_VIEWS.index(self._view) + 1) % len(_VIEWS)]
 
     def render_review(self, surface, rect, time_ms):
         """Embed the existing geometry/analysis without its modal chrome.
@@ -630,8 +762,7 @@ class SwingReplayOverlay:
         """
         if getattr(self, '_review_rect', None) != rect:
             self._review_rect = rect.copy()
-            self._frames = {view: self._compute_frame(view)
-                            for view in (_VIEW_SIDE, _VIEW_OVERHEAD)}
+            self._frames = {view: self._compute_frame(view) for view in _VIEWS}
         duration = self.review_duration_ms()
         fraction = min(1.0, max(0.0, time_ms) / max(1e-9, duration))
         self._elapsed_ms = (self._freeze_end_ms if fraction >= 1.0 else
@@ -697,10 +828,7 @@ class SwingReplayOverlay:
             bottom = self._project((0.0, 0.0, _STRIKE_ZONE_Z[0]))[1]
             pygame.draw.rect(surface, gdt.DIM_SOFT,
                              pygame.Rect(plate_x - 10, top, 20, bottom - top), 1)
-        else:
-            # Home plate, point toward the catcher: the 17 in edge faces the
-            # pitcher at y = 0 and the apex is the far end, at y = -1.42. It
-            # was drawn apex-first, which is a plate laid in back to front.
+        elif self._view == _VIEW_OVERHEAD:
             # Faintest first: the depth ruler, then the field lines, then
             # the plate on top of both.
             lo, hi = self._depth_range()
@@ -711,17 +839,43 @@ class SwingReplayOverlay:
                 pygame.draw.line(surface, (24, 24, 24),
                                  (rect.x, y), (rect.right, y), 1)
             self._draw_field_lines(surface)
-            left = self._project((_STRIKE_ZONE_X[0], 0.0, 0.0))[0]
-            right = self._project((_STRIKE_ZONE_X[1], 0.0, 0.0))[0]
-            front = self._project((0.0, 0.0, 0.0))[1]
-            back = self._project((0.0, -_PLATE_DEPTH_FT, 0.0))[1]
-            pygame.draw.polygon(surface, gdt.DIM_SOFT, [
-                (left, front), (right, front),
-                (right, (front + back) / 2), ((left + right) / 2, back),
-                (left, (front + back) / 2)], 1)
+            self._draw_plate(surface)
+        else:
+            # From behind the plate the ground runs up to the horizon at the
+            # camera's eye height, so there is no ground line to draw; the
+            # boxes and foul lines are what make the floor read as one.
+            self._draw_field_lines(surface)
+            self._draw_plate(surface)
+            # The zone stands over the plate's front edge — the frame
+            # `UmpireCamera` maps to the live zone. Brighter than in SIDE:
+            # here it is the thing the swing is read against.
+            corners = [self._project((x, 0.0, z))
+                       for x in _STRIKE_ZONE_X for z in _STRIKE_ZONE_Z]
+            xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+            pygame.draw.rect(surface, gdt.DIM, pygame.Rect(
+                round(min(xs)), round(min(ys)),
+                round(max(xs) - min(xs)), round(max(ys) - min(ys))), 1)
+
+    @staticmethod
+    def _plate_outline_ft():
+        """Home plate in world feet, point toward the catcher: the 17 in edge
+        faces the pitcher at y = 0 and the apex is the far end, at y = -1.42.
+        It was once drawn apex-first, which is a plate laid in back to front.
+        """
+        left, right = _STRIKE_ZONE_X
+        mid = -_PLATE_DEPTH_FT / 2.0
+        return [(left, 0.0, 0.0), (right, 0.0, 0.0), (right, mid, 0.0),
+                (0.0, -_PLATE_DEPTH_FT, 0.0), (left, mid, 0.0)]
+
+    def _draw_plate(self, surface):
+        """The plate, in OVERHEAD or UMPIRE. One outline in world feet for
+        both, so the zone drawn over it in UMPIRE stands on the same plate
+        OVERHEAD shows from above."""
+        pygame.draw.polygon(surface, gdt.DIM_SOFT,
+                            [self._project(p) for p in self._plate_outline_ft()], 1)
 
     def _draw_field_lines(self, surface):
-        """The batter's boxes and the foul lines. OVERHEAD only.
+        """The batter's boxes and the foul lines. OVERHEAD and UMPIRE.
 
         The isotropic window is some 30 ft wide from above and the swing uses
         the middle six; drawn bare, the rest read as the picture having shrunk
@@ -734,6 +888,12 @@ class SwingReplayOverlay:
         the same number and the same frame conversion `is_foul` and the ray
         use, so the ray and the lines cannot disagree about which side of
         fair a ball left on.
+
+        From behind the plate (UMPIRE) the same world lines are seen in
+        perspective: the boxes flatten into trapezoids either side of the
+        plate and the foul lines climb toward the horizon at eye height. They
+        are what says the batter is standing *in a box* rather than floating
+        beside the zone.
         """
         inner = _STRIKE_ZONE_X[1] + _BATTERS_BOX_GAP_FT
         outer = inner + _BATTERS_BOX_W_FT
@@ -747,8 +907,13 @@ class SwingReplayOverlay:
             pygame.draw.polygon(surface, gdt.DIVIDER,
                                 [self._project(p) for p in box], 1)
             direction = spray.world_direction(spray.FOUL_LINE_DEG, side)
-            # Long enough to leave the top of the frame; the clip trims it.
-            length = (v_hi + _PLATE_DEPTH_FT + 1.0) / direction[1]
+            # Long enough to leave the frame; the clip trims it. From above
+            # that is the top edge; from behind the plate a line on the
+            # ground never reaches the horizon, so it runs to the corner.
+            if self._view == _VIEW_OVERHEAD:
+                length = (v_hi + _PLATE_DEPTH_FT + 1.0) / direction[1]
+            else:
+                length = _UMP_FOUL_LINE_FT
             end = tuple(apex[i] + length * direction[i] for i in range(3))
             pygame.draw.line(surface, gdt.DIVIDER,
                              self._project(apex), self._project(end), 1)
@@ -763,8 +928,10 @@ class SwingReplayOverlay:
         the two to the same story; a caption that outlives the geometry it
         describes is exactly the fault this view was drawn wrong by before.
         """
-        if self._view != _VIEW_SIDE:
+        if self._view == _VIEW_OVERHEAD:
             return "OVERHEAD  <- 3B   1B ->"
+        if self._view == _VIEW_UMPIRE:
+            return "UMPIRE  <- 3B   1B ->"
         if self._side_camera_x() > 0:
             return "FROM 3B SIDE  <- PITCHER   CATCHER ->"
         return "FROM 1B SIDE  <- CATCHER   PITCHER ->"
@@ -787,8 +954,9 @@ class SwingReplayOverlay:
             pygame.draw.line(surface, (shade, shade, shade), pts[i - 1], pts[i], 1)
 
     def _draw_ball(self, surface, now_s):
-        px, py = self._project(self._record.ball_at(now_s))
-        rx, ry = self._projected_radius(bat_contact.BALL_RADIUS_FT)
+        ball = self._record.ball_at(now_s)
+        px, py = self._project(ball)
+        rx, ry = self._projected_radius(bat_contact.BALL_RADIUS_FT, ball[1])
         rect = pygame.Rect(round(px - rx), round(py - ry),
                            max(1, round(2 * rx)), max(1, round(2 * ry)))
         pygame.draw.ellipse(surface, gdt.FG, rect)

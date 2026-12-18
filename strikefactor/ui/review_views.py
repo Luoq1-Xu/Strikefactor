@@ -94,6 +94,10 @@ class SwingView:
     def camera(self):
         return self.renderer.camera
 
+    @property
+    def camera_name(self):
+        return self.renderer.camera_name
+
     def toggle_camera(self):
         self.renderer.toggle_camera()
 

@@ -680,6 +680,21 @@ def test_t_again_returns_to_where_the_player_was(inning_ended, gamemode, target,
     assert game.menu_state == menu
 
 
+def test_the_camera_button_names_each_of_the_three_cameras(game):
+    publish(game.review_store, swing=make_record())
+    panel = ReviewOverlay(game)
+    panel.trigger(view='swing')
+
+    def label():
+        return next(text for action, text, _ in panel._buttons() if action == 'camera')
+
+    seen = [label()]
+    for _ in range(3):
+        click(panel, 'camera')
+        seen.append(label())
+    assert seen == ['SIDE', 'OVERHEAD', 'UMPIRE', 'SIDE']
+
+
 def test_remapped_tab_still_opens_its_view_and_camera_button_still_works(game):
     publish(game.review_store, swing=make_record())
     game.key_binding_manager.keys[KeyAction.SWING_REPLAY] = pygame.K_TAB
