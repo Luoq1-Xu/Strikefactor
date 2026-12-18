@@ -10,6 +10,7 @@ things that were wrong before: a clamped depth that erased late swings, a
 """
 
 import math
+from types import SimpleNamespace
 
 import pygame
 import pytest
@@ -173,6 +174,19 @@ def test_from_simulation_builds_a_usable_record():
     assert rec.pitch_type == "SLIDER"
     rec.bat_swing()
     rec.bat_state_at_ball_arrival()
+
+
+def test_the_record_carries_the_flight_the_animation_flew():
+    """Read off the same animation `flight_path` is, fouls played out of sight
+    included; nothing to carry on a swing that put no ball in play."""
+    from strikefactor.gameplay import swing_record
+    flown = _flown_record(**FLOWN["liner"])
+    anim = SimpleNamespace(flight_path=flown.flight_path, replay_flight=flown.flight)
+    rec = swing_record.from_simulation(_FakeSim(hit_animation=anim))
+    assert rec.flight is flown.flight and rec.flight_path is flown.flight_path
+    rec = swing_record.from_simulation(_FakeSim(made_contact="fouled", _foul_play=anim))
+    assert rec.flight is flown.flight
+    assert swing_record.from_simulation(_FakeSim()).flight is None
 
 
 def test_a_taken_pitch_produces_no_record():
@@ -843,29 +857,27 @@ def test_the_frozen_miss_still_shows_the_ball_the_panel_reports(overlay):
     assert math.dist((px, py), end) > 10
 
 
-def test_the_slow_motion_rate_is_the_same_for_every_swing(overlay):
+def test_the_clip_is_its_own_slice_of_pitch_time(overlay):
     """One rate, not one duration.
 
     Divided out of a fixed 2180 ms the rate was a function of the swing — the
-    clips with the most pitch to show played fastest, which is backwards. A
-    longer window now buys a longer clip and the bat sweeps at one speed.
+    clips with the most pitch to show played fastest, which is backwards. The
+    clip is now its window in pitch time, so the transport's one speed sweeps
+    every bat at one rate and a longer window simply runs longer.
     """
     records = [make_record(ms, made_contact="swung_and_miss", contact=None)
                for ms in (-90.0, -40.0, 0.0, 40.0)]
     records += [struck_record(ms)[0] for ms in (-40.0, 0.0, 40.0)]
-    rates = []
     for rec in records:
         overlay.trigger(record=rec)
         start, end = overlay._window_s()
-        rates.append((overlay._replay_end_ms - 420) / (end - start))
-    # Within a millisecond of rounding on the clip length, which is the only
-    # thing between the rate and an exact constant.
-    assert max(rates) - min(rates) < 0.001 * min(rates), rates
-    # And a clip with more pitch in it takes longer, rather than speeding up.
+        assert overlay.review_duration_ms() == pytest.approx((end - start) * 1000)
+        assert overlay.contact_ms() == pytest.approx(overlay.review_duration_ms())
+        assert not overlay.has_flight
     overlay.trigger(record=records[0])
-    long_ms = overlay._replay_end_ms
+    long_ms = overlay.review_duration_ms()
     overlay.trigger(record=records[2])
-    assert long_ms > overlay._replay_end_ms
+    assert long_ms > overlay.review_duration_ms()
 
 
 @pytest.mark.parametrize("ms", [-40.0, 0.0, 40.0])
@@ -1130,7 +1142,7 @@ def test_first_touch_has_adjacent_bat_and_ball_pixels(overlay, view, ms):
     rec, contact = struck_record(ms)
     overlay.trigger(record=rec)
     overlay._view = view
-    overlay._elapsed_ms = overlay._replay_end_ms
+    overlay._t_s = overlay._contact_window_s()
 
     bat = pygame.Surface(SCREEN, pygame.SRCALPHA)
     ball = pygame.Surface(SCREEN, pygame.SRCALPHA)
@@ -1554,3 +1566,216 @@ def _run_view(overlay, record, view, ms=4000, step=16):
     """`_run`, holding one view."""
     overlay._view = view
     return _run(overlay, record, ms=ms, step=step)
+
+
+# ---- The ball off the bat ----------------------------------------------------
+#
+# After the contact frame the ball flies on, on the animation's own flight
+# (`SwingRecord.flight`), and each camera pulls back to keep it in view.
+
+def _flown_record(ms=0.0, outcome="IN_PLAY", shape="FLY", spray_deg=10.0,
+                  ev=100.0, launch=30.0):
+    """A struck record carrying the flight a real `HitAnimation` set up."""
+    import random
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from strikefactor.gameplay import hit_animation as ha
+    rec, _ = struck_record(ms)
+    random.seed(3)
+    game = SimpleNamespace(batter=SimpleNamespace(get_handedness=lambda: "R"),
+                           currentouts=0, game_mode="arcade")
+    anim = ha.HitAnimation(game, outcome, lambda: None, quality=0.8,
+                           batted_ball_type=shape, spray_deg=spray_deg,
+                           ev_mph=ev, launch_deg=launch)
+    return replace(rec, flight=anim.replay_flight, flight_path=anim.flight_path,
+                   departure_deg=spray_deg)
+
+
+FLOWN = {
+    "fly": dict(shape="FLY", spray_deg=10.0, ev=102.0, launch=30.0),
+    "liner": dict(shape="LINER", spray_deg=-20.0, ev=98.0, launch=14.0),
+    "grounder": dict(shape="GROUNDER", spray_deg=25.0, ev=95.0, launch=2.0),
+    "popup": dict(shape="POP_UP", spray_deg=0.0, ev=80.0, launch=62.0),
+    "foul_net": dict(outcome="FOUL", shape="LINER", spray_deg=172.0, ev=78.0, launch=15.0),
+    "foul_over": dict(outcome="FOUL", shape="POP_UP", spray_deg=165.0, ev=75.0, launch=60.0),
+}
+
+
+def _render_at(overlay, time_ms, surface=None):
+    surface = surface or pygame.Surface(SCREEN)
+    surface.fill((0, 0, 0))
+    overlay.render_review(surface, REVIEW_RECT, time_ms)
+    return surface
+
+
+def test_the_clip_carries_on_past_contact_into_the_flight(overlay):
+    rec = _flown_record(**FLOWN["fly"])
+    overlay.trigger(record=rec)
+    start, end = overlay._window_s()
+    assert end == rec.clip_end_s, "the swing's own window still ends at contact"
+    assert overlay.has_flight
+    assert overlay.contact_ms() == pytest.approx((end - start) * 1000)
+    shown, label = rec.flight.shown(sro._FLIGHT_MAX_S)
+    assert overlay.review_duration_ms() == pytest.approx(overlay.contact_ms() + shown * 1000)
+    assert overlay.flight_end_label == label
+    # A deep fly hangs for longer than the replay follows it.
+    assert shown == pytest.approx(sro._FLIGHT_MAX_S)
+
+
+def test_a_record_with_no_contact_has_no_flight_whatever_it_carries(overlay):
+    from dataclasses import replace
+    flown = _flown_record(**FLOWN["fly"])
+    whiff = replace(make_record(-80.0, made_contact="swung_and_miss", contact=None),
+                    flight=flown.flight)
+    overlay.trigger(record=whiff)
+    assert not overlay.has_flight
+    start, end = overlay._window_s()
+    assert overlay.review_duration_ms() == pytest.approx((end - start) * 1000)
+
+
+@pytest.mark.parametrize("view", sro._VIEWS)
+def test_the_contact_frame_is_still_the_swing_s_own(overlay, view):
+    """The pull-back starts *from* the swing's framing: at contact nothing has
+    moved, and a millisecond later almost nothing has."""
+    rec = _flown_record(**FLOWN["fly"])
+    overlay.trigger(record=rec)
+    overlay._view = view
+    _render_at(overlay, overlay.contact_ms())
+    assert overlay._frame_ft() == overlay._frames[view]
+    assert overlay._now_s() == pytest.approx(rec.clip_end_s)
+    swing_frame = overlay._frames[view]
+    _render_at(overlay, overlay.contact_ms() + 1.0)
+    for got, was in zip(overlay._frame_ft(), swing_frame):
+        assert got[0] == pytest.approx(was[0], abs=0.5)
+        assert got[1] == pytest.approx(was[1], abs=0.5)
+
+
+def test_after_contact_the_ball_is_the_batted_ball(overlay):
+    rec = _flown_record(**FLOWN["fly"])
+    overlay.trigger(record=rec)
+    _render_at(overlay, overlay.contact_ms() + 300.0)
+    now = overlay._now_s()
+    assert overlay._flight_s() == pytest.approx(0.3)
+    ball = overlay._ball_ft(now)
+    assert ball == pytest.approx(overlay._flight_point_ft(0.3))
+    contact = rec.replay_contact.ball_ft
+    assert ball[1] > contact[1] + 20.0, "a fair fly goes out toward the field"
+    assert ball[2] > contact[2], "and up"
+    assert rec.ball_at(now)[1] < contact[1], "where the pitch would have been"
+    # The bat carries on into its follow-through beside it.
+    assert overlay._swing_t(now) > rec.replay_contact.swing_t_s
+
+
+@pytest.mark.parametrize("name", list(FLOWN))
+@pytest.mark.parametrize("view", sro._VIEWS)
+def test_the_pulled_back_frame_holds_the_ball(overlay, view, name):
+    """Every instant of the flight, the ball is inside the view it is drawn
+    in — except, from behind the plate, a ball coming back at the lens."""
+    rec = _flown_record(**FLOWN[name])
+    overlay.trigger(record=rec)
+    overlay._view = view
+    rect = overlay._view_rect()
+    duration = overlay.review_duration_ms()
+    for i in range(1, 21):
+        time_ms = overlay.contact_ms() + (duration - overlay.contact_ms()) * i / 20
+        _render_at(overlay, time_ms)
+        ball = overlay._ball_ft(overlay._now_s())
+        if view == sro._VIEW_UMPIRE and not overlay._framed_by_umpire(ball):
+            continue
+        px, py = overlay._project(ball)
+        assert rect.left - 1 <= px <= rect.right + 1 and rect.top - 1 <= py <= rect.bottom + 1, (
+            f"{name} at {time_ms:.0f} ms: ball at {(px, py)} outside {rect}")
+
+
+@pytest.mark.parametrize("name", list(FLOWN))
+@pytest.mark.parametrize("view", sro._VIEWS)
+def test_the_camera_only_ever_pulls_back(overlay, view, name):
+    """The frame zooms out with the flight and never back in, and it moves
+    continuously. It may pan — the axis with room to spare is centred on what
+    it holds, and that follows the ball — but a foot is never drawn bigger
+    than it was a moment ago, and a moment later the frame is barely moved."""
+    rec = _flown_record(**FLOWN[name])
+    overlay.trigger(record=rec)
+    overlay._view = view
+    duration = overlay.review_duration_ms()
+    previous = None
+    for i in range(0, 241):
+        time_ms = overlay.contact_ms() + (duration - overlay.contact_ms()) * i / 240
+        _render_at(overlay, time_ms)
+        frame, scale = overlay._frame_ft(), overlay._px_per_ft()[0]
+        if previous is not None:
+            assert scale <= previous * (1 + 1e-9), f"the camera zoomed back in at {time_ms:.1f} ms"
+        previous = scale
+        _render_at(overlay, min(duration, time_ms + 0.25))
+        for (lo, hi), (n_lo, n_hi) in zip(frame, overlay._frame_ft()):
+            assert abs(n_lo - lo) < 0.5 and abs(n_hi - hi) < 0.5, (
+                f"the frame jumped at {time_ms:.1f} ms: {frame} -> {overlay._frame_ft()}")
+
+
+def test_a_scrubbed_frame_is_the_played_frame(overlay):
+    """The pull-back is a function of the clip time alone, so seeking back
+    redraws exactly what playing to that time drew."""
+    rec = _flown_record(**FLOWN["liner"])
+    overlay.trigger(record=rec)
+    overlay._view = sro._VIEW_OVERHEAD
+    target = overlay.contact_ms() + 400.0
+    _render_at(overlay, target)
+    fresh = overlay._frame_ft()
+    _render_at(overlay, overlay.review_duration_ms())
+    _render_at(overlay, target)
+    assert overlay._frame_ft() == fresh
+
+
+def test_a_foul_back_over_the_umpire_camera_does_not_blow_up(overlay):
+    """It flies over the camera and comes down behind it. The camera lets it
+    go rather than zooming out to an enormous frame to keep it, and never
+    projects it from behind the lens."""
+    rec = _flown_record(**FLOWN["foul_over"])
+    overlay.trigger(record=rec)
+    overlay._view = sro._VIEW_UMPIRE
+    ends = [rec.flight.ground_ft(t)[1] for t in (0.5, 1.0, 1.5, 2.0)]
+    assert min(ends) < sro._UMP_FRAME_NEAREST_Y_FT, "the fixture must come back past the camera"
+    duration = overlay.review_duration_ms()
+    for i in range(1, 41):
+        _render_at(overlay, overlay.contact_ms() + (duration - overlay.contact_ms()) * i / 40)
+        _, (v_lo, v_hi) = overlay._frame_ft()
+        assert v_hi - v_lo < 400.0
+
+
+@pytest.mark.parametrize("name", list(FLOWN))
+@pytest.mark.parametrize("view", sro._VIEWS)
+def test_nothing_is_drawn_outside_the_panel_in_flight(overlay, view, name):
+    rec = _flown_record(**FLOWN[name])
+    overlay.trigger(record=rec)
+    overlay._view = view
+    duration = overlay.review_duration_ms()
+    for fraction in (0.0, 0.05, 0.3, 1.0):
+        time_ms = overlay.contact_ms() + (duration - overlay.contact_ms()) * fraction
+        lit = _lit_bounds(_render_at(overlay, time_ms))
+        assert lit is not None
+        assert overlay._panel_rect().contains(lit), f"{lit} escaped {overlay._panel_rect()}"
+
+
+def test_the_flying_ball_stays_visible_far_away(overlay):
+    """A ball 200 ft out in a pulled-back frame is a fraction of a pixel drawn
+    true; it is drawn at least `_FLIGHT_BALL_MIN_PX` across."""
+    import numpy as np
+    from pygame import surfarray
+    rec = _flown_record(**FLOWN["fly"])
+    overlay.trigger(record=rec)
+    overlay._view = sro._VIEW_OVERHEAD
+    surface = _render_at(overlay, overlay.review_duration_ms())
+    px, py = overlay._project(overlay._ball_ft(overlay._now_s()))
+    r = sro._FLIGHT_BALL_MIN_PX
+    patch = surfarray.array3d(surface)[int(px) - r:int(px) + r + 1,
+                                       int(py) - r:int(py) + r + 1]
+    assert (np.asarray(patch).max(axis=2) >= 200).sum() >= 9
+
+
+def test_the_diagnostics_stay_up_while_the_ball_flies(overlay):
+    rec = _flown_record(**FLOWN["fly"])
+    overlay.trigger(record=rec)
+    _render_at(overlay, overlay.contact_ms() + 800.0)
+    assert overlay._replay_progress() == 1.0
+    assert overlay._flight_s() == pytest.approx(0.8)

@@ -8,7 +8,8 @@ draws them.
 `review_views.SwingView` owns this renderer. `trigger()` prepares the
 record's geometry and `render_review()` samples it at the workspace's pitch
 time. The workspace owns playback, camera controls and modal input; this
-renderer draws only the swing and its diagnostics using `gameday_theme`.
+renderer draws only the swing, the ball it hit, and its diagnostics using
+`gameday_theme`.
 
 **Three views, one source.** SIDE looks down the world x axis, so the
 horizontal screen axis is `y` (feet from the plate) and the timing error
@@ -103,12 +104,26 @@ the crosshair still marks the barrel's arrival and `_draw_missed_ball` outlines
 the ball as it was at that same moment, so the instant the panel reports is
 still on screen.
 
-**One slow-motion rate, not one duration.** The wall-clock length of the clip
-is the length of the slice it shows (`_compute_phases`), because the slice is
-not the same length every time — a late contact is more pitch than an early
-one, and a miss followed to the plate is more again. Divided out of a fixed
-duration, as it was, the rate became a function of the swing and the clips that
-had most to show played fastest.
+**After contact the ball flies on.** The contact frame is still the one the
+clip is built around — the transport holds on it (`SwingView`), and every
+diagnostic appears there — but the ball no longer stops on the bat. It leaves
+on the flight the animation flew (`SwingRecord.flight`, a
+`batted_flight.BattedFlight`): the same curved track, the same arc and pacing,
+started from the contact point rather than from the plate. It is followed until
+a fielder secured it, it landed (or a grounder ran out of hops), it hit the net,
+or `_FLIGHT_MAX_S`, whichever came first. The views are framed on a few feet of
+plate, which a 100 mph ball leaves in a tenth of a second, so once the ball is
+away **each camera pulls back** to hold the plate and the ball together
+(`_compute_flight_frame`). The pull-back is a function of the clip time alone,
+so a scrubbed frame and a played one are the same picture, and at the contact
+frame it is exactly the swing's own framing.
+
+**One clock, the workspace's.** The clip's length is the length of the slice
+it shows, in pitch time, and the transport plays it at the speed it was asked
+for — so the swing sweeps at one rate on every timing, and a clip with more
+pitch to show simply runs longer. A fixed wall-clock duration, divided out by
+whatever window the swing needed, once made the rate a function of the swing:
+the clips with most to show played fastest.
 
 **The bat and the ball touch, and it took a model change to make that true.**
 Difficulty forgiveness once enlarged the collision solid invisibly, so the
@@ -140,36 +155,42 @@ from strikefactor.gameplay import bat_contact, bat_path, spray
 from strikefactor.ui import gameday_theme as gdt
 from strikefactor.utils.pitch_physics import DEFAULT_CAMERA
 
-# --- Internal presentation clock, cumulative ms ------------------------------
-# `render_review` maps the workspace's pitch time onto this scale. The start
-# offset and completed hold let the drawing helpers distinguish the replay
-# from its endpoint reference frame; they no longer drive a modal animation.
-_PHASE_INTRO_END = 420
-_FREEZE_HOLD_MS = 500
-
-# **One slow-motion rate for every swing**, stated as wall-clock milliseconds
-# per second of pitch. The replay used to be a fixed 2180 ms of wall clock
-# divided by whatever window the swing happened to need, which is two clocks
-# again: a late contact is a longer slice of pitch and so played *faster* than
-# an early one, and a miss that follows the ball to the plate would have been
-# faster still. Fixing the rate instead means the swing looks the same at every
-# timing and a clip that has more pitch to show simply runs longer. 12000 is
-# 12x slow motion, and reproduces the old duration for an ordinary swing --
-# 0.18 s of pitch, since the window is `_PRE_SWING_S` plus the swing.
-_REPLAY_MS_PER_PITCH_S = 12000
-
 # How much of the pitch to replay before the bat starts moving. The whole
 # flight is ~0.4 s and the bat is only present for the last 0.15, so starting at
 # release would spend most of the replay on an empty screen. Anchored to the
 # swing's *launch* rather than measured back from the end, so the bat can never
 # pop into existence already mid-arc however the swing was timed.
 _PRE_SWING_S = 0.03
-# The replay ends *at contact*, with no tail. A tail looks like it should be
-# free — let the ball carry on past the barrel for a moment — but the freeze is
-# the whole payoff, and at 93 mph even 60 ms of tail drags the ball eight feet
-# past the contact marker, so the frame the player studies would show the bat
-# and the ball in different places.
-_REPLAY_TAIL_S = 0.0
+# **The pitch ends at contact, with no tail.** Letting the *pitch* carry on
+# past the barrel for a moment looks free, but at 93 mph even 60 ms of tail
+# drags it eight feet past the contact marker, so the frame the player studies
+# would show the bat and the ball in different places. What carries on after
+# contact is the *batted* ball, which starts on the contact point.
+#
+# How much of its flight is shown, at most, in seconds after contact. The
+# flight ends sooner when the play ended it sooner (`BattedFlight.shown`); a
+# deep fly hangs for four or five seconds, and by two it has made its point.
+_FLIGHT_MAX_S = 2.0
+# How far ahead of the ball the pull-back frames, in seconds of flight, so the
+# ball is not pinned to the edge of the picture it is leaving. Ramped in from
+# nothing at contact (`_flight_frame_span_s`), or the frame would jump the
+# instant the ball left the bat.
+_FLIGHT_FRAME_LEAD_S = 0.08
+# Room around the ball's flight in the pulled-back frame: a share of the
+# flight's own extent, plus up to a fixed margin. Both start from nothing at
+# contact, for the same reason as the lead.
+_FLIGHT_FRAME_MARGIN_FRAC = 0.10
+_FLIGHT_FRAME_MARGIN_FT = 1.5
+# The grid the pull-back's running extents are measured on, in seconds of
+# flight (`_compute_flight_extents`). Fine, because a grounder touches the
+# grass for an instant between hops and the bat sweeps a yard in a hundredth
+# of a second; on a coarse grid the frame caught those extremes only when the
+# current instant happened to fall on them, and zoomed back in as it passed.
+_FLIGHT_FRAME_STEP_S = 0.002
+_FLIGHT_TRAIL_LEN = 40
+# A ball 200 ft away in a pulled-back frame is a fraction of a pixel; drawn
+# true it vanishes. The flying ball is drawn at least this big.
+_FLIGHT_BALL_MIN_PX = 3
 
 _VIEW_SIDE = 0
 _VIEW_OVERHEAD = 1
@@ -192,6 +213,12 @@ _UMP_MARGIN_FT = 0.5
 # from behind the plate they run off toward the horizon, and the view's clip
 # trims them wherever they leave the frame.
 _UMP_FOUL_LINE_FT = 330.0
+# A ball fouled straight back comes at this camera. Nearer than this to the
+# plate (in depth) it is not framed: the pull-back would otherwise chase it to
+# an enormous frame as it fills the lens, where a camera simply lets it fly
+# past. Within `_UMP_NEAR_PLANE_FT` of the lens it is not drawn at all.
+_UMP_FRAME_NEAREST_Y_FT = -15.0
+_UMP_NEAR_PLANE_FT = 2.0
 
 # --- Field of view, in feet --------------------------------------------------
 # These are the ranges each view *must* hold; `_fit_isotropic` then widens
@@ -350,7 +377,8 @@ class SwingReplayOverlay:
         self.screen_w = game.internal_width
         self.screen_h = game.internal_height
 
-        self._elapsed_ms = 0
+        # The workspace's pitch time, in seconds from the start of the window.
+        self._t_s = 0.0
 
         self._record = None
         self._swing = None
@@ -358,9 +386,16 @@ class SwingReplayOverlay:
         self._depth_span = None
         self._umpire_span = None
         self._frames = None   # per-view isotropic windows, see _compute_frame
-        # Per-swing phase boundaries, set by `_compute_phases` at `trigger`.
-        # Defaulted so the clock methods are total even with no record open.
-        self._replay_end_ms = _PHASE_INTRO_END
+        # The batted ball's flight and how much of it is shown, set at
+        # `trigger`. Defaulted so the clock methods are total with no record.
+        self._flight = None
+        self._flight_shown_s = 0.0
+        self._flight_end_label = None
+        # The pulled-back frame, cached per (view, flight time) because
+        # `_project` asks for it on every point it converts.
+        self._live_key = None
+        self._live_frame = None
+        self._flight_extents = None   # per view, see _compute_flight_extents
         self._view = _VIEW_SIDE
 
         self._fonts = None
@@ -386,7 +421,12 @@ class SwingReplayOverlay:
         self._record = record
         self._swing = record.bat_swing()
         self._ghost = record.bat_state_at_ball_arrival()
-        self._replay_end_ms = self._compute_phases()
+        self._flight = (record.flight if record.contact is not None else None)
+        self._flight_shown_s, self._flight_end_label = (
+            self._flight.shown(_FLIGHT_MAX_S) if self._flight is not None
+            else (0.0, None))
+        self._live_key = None
+        self._flight_extents = self._compute_flight_extents()
         self._depth_span = self._compute_depth_range()
         self._umpire_span = self._compute_umpire_ranges()
         self._frames = {view: self._compute_frame(view) for view in _VIEWS}
@@ -394,16 +434,28 @@ class SwingReplayOverlay:
         # measuring them re-sweeps the swing about 26 times, which is a
         # visible stutter partway through an already-running replay.
         record.warm_timing_windows()
-        self._elapsed_ms = 0
+        self._t_s = 0.0
 
     # -- the replay clock -------------------------------------------------
 
+    def _contact_window_s(self):
+        """Length of the swing's slice of the pitch: window start to contact
+        (or, on a miss, to where the clip ends)."""
+        start, end = self._window_s()
+        return max(0.0, end - start)
+
     def _replay_progress(self):
-        """0 at the start of the shown window, 1 at the freeze."""
-        if self._elapsed_ms <= _PHASE_INTRO_END:
-            return 0.0
-        span = max(1, self._replay_end_ms - _PHASE_INTRO_END)
-        return min(1.0, (self._elapsed_ms - _PHASE_INTRO_END) / span)
+        """0 at the start of the shown window, 1 at contact and after it."""
+        span = self._contact_window_s()
+        if span <= 0.0:
+            return 1.0
+        return max(0.0, min(1.0, self._t_s / span))
+
+    def _flight_s(self):
+        """Seconds of the batted ball's flight shown so far: 0 up to contact,
+        and always 0 for a swing with no flight."""
+        return max(0.0, min(self._flight_shown_s,
+                            self._t_s - self._contact_window_s()))
 
     def _window_s(self):
         """(start, end) of the replayed slice of the pitch, in seconds.
@@ -428,39 +480,17 @@ class SwingReplayOverlay:
         already mid-arc.
         """
         rec = self._record
-        return (rec.swing_launch_s - _PRE_SWING_S,
-                rec.clip_end_s + _REPLAY_TAIL_S)
-
-    def _compute_phases(self):
-        """`replay_end_ms` for the record now open.
-
-        The replay's wall-clock length is the window's length at one fixed
-        slow-motion rate, so the bat sweeps at the same speed on every swing
-        and a clip with more pitch to show simply runs for longer. Fixed at
-        2180 ms — as it was — the rate instead became a function of the swing:
-        a late contact is a longer slice of pitch and so played *faster* than
-        an early one, and a miss followed to the plate would have been faster
-        again, which is the opposite of what a replay is for.
-
-        Computed at `trigger` for the same reason the depth range is: it
-        cannot change while a record is open, and three clock methods ask for
-        it on every frame.
-        """
-        start, end = self._window_s()
-        return _PHASE_INTRO_END + round(max(0.0, end - start)
-                                        * _REPLAY_MS_PER_PITCH_S)
-
-    @property
-    def _freeze_end_ms(self):
-        """When the held frame is done. Derived rather than stored: the hold
-        is a fixed length after the replay ends, and two fields with an
-        invariant between them are two chances to break it."""
-        return self._replay_end_ms + _FREEZE_HOLD_MS
+        return (rec.swing_launch_s - _PRE_SWING_S, rec.clip_end_s)
 
     def _now_s(self):
-        """Where the replay clock currently sits, in pitch seconds."""
-        start, end = self._window_s()
-        return _lerp(start, end, self._replay_progress())
+        """Where the replay clock currently sits, in pitch seconds.
+
+        Runs on past contact into the flight, so the bat carries on into its
+        follow-through beside the departing ball; the ball itself switches
+        from the pitch to the flight there (`_ball_ft`).
+        """
+        start, _ = self._window_s()
+        return start + self._contact_window_s() * self._replay_progress() + self._flight_s()
 
     def _swing_t(self, now_s):
         """Where the barrel is, in swing seconds. Clamped at both ends.
@@ -625,8 +655,127 @@ class SwingReplayOverlay:
         return self._umpire_ranges()
 
     def _frame_ft(self):
-        """The active view's window — see `_compute_frame`."""
-        return self._frames[self._view]
+        """The active view's window: the swing's own (`_compute_frame`) up to
+        contact, and the pulled-back one (`_compute_flight_frame`) once the
+        ball is away."""
+        flight_s = self._flight_s()
+        if flight_s <= 0.0:
+            return self._frames[self._view]
+        key = (self._view, flight_s)
+        if self._live_key != key:
+            self._live_frame = self._compute_flight_frame(self._view, flight_s)
+            self._live_key = key
+        return self._live_frame
+
+    def _flight_frame_span_s(self, flight_s):
+        """How much of the flight the pull-back frames at `flight_s`: what has
+        been flown, plus a lead that grows in from nothing at contact."""
+        lead = min(_FLIGHT_FRAME_LEAD_S, flight_s)
+        return min(self._flight_shown_s, flight_s + lead)
+
+    def _framed_by_umpire(self, point_ft):
+        """Whether the UMPIRE pull-back follows a point: not once a ball
+        fouled back is nearly on top of the camera (`_UMP_FRAME_NEAREST_Y_FT`)."""
+        return point_ft[1] > _UMP_FRAME_NEAREST_Y_FT
+
+    def _compute_flight_extents(self):
+        """Per view, the running extent of what the pull-back frames.
+
+        For each view, rows on a `_FLIGHT_FRAME_STEP_S` grid over the shown
+        flight: the bounds of the ball's flight from contact up to that
+        instant, and of the bat's follow-through, in feet along the view's
+        screen axes. Each row holds every earlier one, so a frame read off
+        them can only grow — the camera never zooms back in — and reading
+        between two rows (`_compute_flight_frame`) keeps it continuous.
+
+        From behind the plate, framing stops for good the first time the ball
+        comes back past `_UMP_FRAME_NEAREST_Y_FT`: a ball fouled at the lens
+        is let go rather than chased.
+
+        Paid at `trigger`, a few thousand point projections, so that each
+        frame costs two row lookups rather than a re-sample of the flight.
+        """
+        if self._flight_shown_s <= 0.0:
+            return None
+        n = max(1, math.ceil(self._flight_shown_s / _FLIGHT_FRAME_STEP_S))
+        dt = self._flight_shown_s / n
+        contact_s = self._record.clip_end_s
+        bat_still_s = bat_path.TOTAL_DURATION_S - self._swing_t(contact_s)
+        balls, bats, state = [], [], None
+        for k in range(n + 1):
+            t = k * dt
+            balls.append(self._flight_point_ft(t))
+            if state is None or t <= bat_still_s + dt:
+                state = self._swing.state_at(self._swing_t(contact_s + t))
+            bats.append((state.knob_ft, state.barrel_ft))
+
+        def grow(bounds, h, v):
+            if bounds is None:
+                return (h, h, v, v)
+            return (min(bounds[0], h), max(bounds[1], h),
+                    min(bounds[2], v), max(bounds[3], v))
+
+        extents = {}
+        for view in _VIEWS:
+            ball_rows, bat_rows = [], []
+            ball_b = bat_b = None
+            framing = True
+            for ball, bat in zip(balls, bats):
+                if view == _VIEW_UMPIRE and not self._framed_by_umpire(ball):
+                    framing = False
+                if framing:
+                    ball_b = grow(ball_b, *self._screen_ft(ball, view))
+                for point in bat:
+                    bat_b = grow(bat_b, *self._screen_ft(point, view))
+                ball_rows.append(ball_b)
+                bat_rows.append(bat_b)
+            extents[view] = (dt, ball_rows, bat_rows)
+        return extents
+
+    def _compute_flight_frame(self, view, flight_s):
+        """The pulled-back window for `view`, `flight_s` into the flight.
+
+        The swing's own required ranges, widened to hold the ball's flight so
+        far (plus a lead) with a margin, and the bat's follow-through so far,
+        then fitted to the rect at one scale like every other frame. At
+        contact the flight adds nothing, so this is exactly the swing's frame;
+        the lead and the margin both grow in from zero, so it pulls away from
+        there continuously rather than cutting. What is framed only grows
+        (`_compute_flight_extents`), so the camera only zooms out; it pans as
+        it does, because `_fit_isotropic` centres the axis with room to spare
+        on what it holds, and that follows the ball.
+
+        UMPIRE stays symmetric about the plate, for the reason
+        `_compute_umpire_ranges` gives. SIDE never frames below the ground,
+        which nothing goes.
+        """
+        (h_lo, h_hi), (v_lo, v_hi) = self._required_ranges(view)
+        floor = v_lo
+        dt, ball_rows, bat_rows = self._flight_extents[view]
+        x = self._flight_frame_span_s(flight_s) / dt
+        k = min(int(x), len(ball_rows) - 1)
+        k2 = min(k + 1, len(ball_rows) - 1)
+        f = x - k
+
+        def between(rows):
+            return tuple(a + (b - a) * f for a, b in zip(rows[k], rows[k2]))
+
+        b_h_lo, b_h_hi, b_v_lo, b_v_hi = between(ball_rows)
+        extent = max(b_h_hi - b_h_lo, b_v_hi - b_v_lo)
+        margin = (_FLIGHT_FRAME_MARGIN_FRAC * extent
+                  + min(_FLIGHT_FRAME_MARGIN_FT, extent))
+        s_h_lo, s_h_hi, s_v_lo, s_v_hi = between(bat_rows)
+        h_lo = min(h_lo, b_h_lo - margin, s_h_lo)
+        h_hi = max(h_hi, b_h_hi + margin, s_h_hi)
+        v_lo = min(v_lo, b_v_lo - margin, s_v_lo)
+        v_hi = max(v_hi, b_v_hi + margin, s_v_hi)
+        if view == _VIEW_SIDE:
+            v_lo = max(v_lo, floor)
+        if view == _VIEW_UMPIRE:
+            half = max(abs(h_lo), abs(h_hi))
+            h_lo, h_hi = -half, half
+        rect = self._view_rect()
+        return _fit_isotropic((h_lo, h_hi), (v_lo, v_hi), rect.width, rect.height)
 
     def _screen_ft(self, point_ft, view=None):
         """World feet to feet along `view`'s screen axes (default: the active
@@ -727,7 +876,8 @@ class SwingReplayOverlay:
     # -- render -----------------------------------------------------------
 
     def review_duration_ms(self):
-        """Length of the replayed slice, in milliseconds of pitch time.
+        """Length of the replayed slice, in milliseconds of pitch time: the
+        swing's window to contact, then the flight shown after it.
 
         The transport and this renderer must measure the clip against the
         same `_window_s`; computing it in both places means a change to the
@@ -735,8 +885,23 @@ class SwingReplayOverlay:
         twice, and if they diverge the scrubber runs off the end of the clip
         with no error.
         """
-        start, end = self._window_s()
-        return max(0.0, (end - start) * 1000)
+        return (self._contact_window_s() + self._flight_shown_s) * 1000
+
+    def contact_ms(self):
+        """Where contact falls on the clip, in ms from its start — the frame
+        the transport holds on. The clip's end when there was no flight."""
+        return self._contact_window_s() * 1000
+
+    @property
+    def has_flight(self):
+        """Whether the clip follows a batted ball on after contact."""
+        return self._flight_shown_s > 0.0
+
+    @property
+    def flight_end_label(self):
+        """What ended the flight shown — `batted_flight.CAUGHT`, `LANDS`,
+        and so on — or None when there is no flight."""
+        return self._flight_end_label if self.has_flight else None
 
     @property
     def camera(self):
@@ -754,19 +919,17 @@ class SwingReplayOverlay:
         self._view = _VIEWS[(_VIEWS.index(self._view) + 1) % len(_VIEWS)]
 
     def render_review(self, surface, rect, time_ms):
-        """Embed the existing geometry/analysis without its modal chrome.
+        """Draw the clip at `time_ms` of pitch time from the window's start.
 
-        The workspace owns playback in pitch milliseconds. The old overlay's
-        phase clock is only a presentation adapter here; seeking the end also
-        completes the ghost fade so a paused endpoint contains all diagnostics.
+        The workspace owns playback in pitch milliseconds and this is its only
+        clock. Everything drawn is a function of that time, so a scrubbed
+        frame and a played one are the same picture.
         """
         if getattr(self, '_review_rect', None) != rect:
             self._review_rect = rect.copy()
             self._frames = {view: self._compute_frame(view) for view in _VIEWS}
-        duration = self.review_duration_ms()
-        fraction = min(1.0, max(0.0, time_ms) / max(1e-9, duration))
-        self._elapsed_ms = (self._freeze_end_ms if fraction >= 1.0 else
-                            _PHASE_INTRO_END + fraction * (self._replay_end_ms - _PHASE_INTRO_END))
+            self._live_key = None
+        self._t_s = min(self.review_duration_ms(), max(0.0, time_ms)) / 1000.0
         previous = surface.get_clip()
         surface.set_clip(rect)
         self._draw_view(surface)
@@ -831,13 +994,7 @@ class SwingReplayOverlay:
         elif self._view == _VIEW_OVERHEAD:
             # Faintest first: the depth ruler, then the field lines, then
             # the plate on top of both.
-            lo, hi = self._depth_range()
-            for depth in range(int(lo) + 1, int(hi)):
-                if depth == 0:
-                    continue
-                y = self._project((0.0, float(depth), 0.0))[1]
-                pygame.draw.line(surface, (24, 24, 24),
-                                 (rect.x, y), (rect.right, y), 1)
+            self._draw_depth_ruler(surface, rect)
             self._draw_field_lines(surface)
             self._draw_plate(surface)
         else:
@@ -855,6 +1012,25 @@ class SwingReplayOverlay:
             pygame.draw.rect(surface, gdt.DIM, pygame.Rect(
                 round(min(xs)), round(min(ys)),
                 round(max(xs) - min(xs)), round(max(ys) - min(ys))), 1)
+
+    def _draw_depth_ruler(self, surface, rect):
+        """OVERHEAD's faint lines across the field, one per step of depth.
+
+        A foot apart on the swing's own frame. Once the camera pulls back to
+        follow the ball a foot is a pixel or two, and a line per foot would
+        fill the view solid, so the step widens to keep the lines at least
+        `min_px` apart.
+        """
+        _, (lo, hi) = self._frame_ft()
+        px_per_ft = self._px_per_ft()[1]
+        min_px = 12
+        step = next((s for s in (1, 5, 10, 25, 50, 100) if s * px_per_ft >= min_px), 250)
+        for depth in range(math.floor(lo / step) * step + step, math.ceil(hi), step):
+            if depth == 0:
+                continue
+            y = self._project((0.0, float(depth), 0.0))[1]
+            pygame.draw.line(surface, (24, 24, 24),
+                             (rect.x, y), (rect.right, y), 1)
 
     @staticmethod
     def _plate_outline_ft():
@@ -943,20 +1119,83 @@ class SwingReplayOverlay:
 
     # -- moving parts -----------------------------------------------------
 
+    def _field_to_world(self, start, fx, fy, z=None):
+        """A point `(fx, fy)` field feet from `start` along the animation's
+        frame, in the replay's world feet — at `start`'s height unless `z` is
+        given. `field_x = -world_x` (see `spray.field_angle_deg`) is the one
+        conversion; a track starts at its own origin, so it is translated
+        onto wherever the ball was struck."""
+        return (start[0] - fx, start[1] + fy, start[2] if z is None else z)
+
+    def _flight_point_ft(self, t_s):
+        """The batted ball, `t_s` seconds after contact, in world feet.
+
+        The animation's own flight (`SwingRecord.flight`), started from the
+        point where the bat met the ball rather than from the plate, and
+        lifted from the height it was met at (`BattedFlight.height_ft`).
+        """
+        start = self._record.replay_contact.ball_ft
+        fx, fy = self._flight.ground_ft(t_s)
+        return self._field_to_world(start, fx, fy,
+                                    self._flight.height_ft(t_s, start[2]))
+
+    def _ball_ft(self, now_s):
+        """The ball at pitch time `now_s`: the pitch up to contact, the batted
+        ball after it."""
+        rec = self._record
+        if self._flight is None or now_s <= rec.clip_end_s:
+            return rec.ball_at(now_s)
+        return self._flight_point_ft(now_s - rec.clip_end_s)
+
+    def _drawable(self, point_ft):
+        """False for a point on or behind the UMPIRE camera's lens, which a
+        perspective projection would throw across the screen inside out."""
+        return (self._view != _VIEW_UMPIRE
+                or point_ft[1] > -_UMP_CAM_DIST_FT + _UMP_NEAR_PLANE_FT)
+
     def _draw_ball_trail(self, surface, now_s):
+        """The pitch's path in, and after contact the batted ball's out.
+
+        The pitch trail stops at contact rather than following `now_s` on:
+        past that instant the pitch model describes a ball that is no longer
+        there. The flight's trail is drawn brighter, since it is the thing
+        moving."""
         start, _ = self._window_s()
+        end = min(now_s, self._record.clip_end_s)
         pts = []
         for i in range(_TRAIL_LEN):
-            t = _lerp(start, now_s, i / (_TRAIL_LEN - 1))
+            t = _lerp(start, end, i / (_TRAIL_LEN - 1))
             pts.append(self._project(self._record.ball_at(t)))
         for i in range(1, len(pts)):
             shade = int(_lerp(40, 150, i / (len(pts) - 1)))
             pygame.draw.line(surface, (shade, shade, shade), pts[i - 1], pts[i], 1)
+        self._draw_flight_trail(surface)
+
+    def _draw_flight_trail(self, surface):
+        flight_s = self._flight_s()
+        if flight_s <= 0.0:
+            return
+        last = None
+        for i in range(_FLIGHT_TRAIL_LEN):
+            fade = i / (_FLIGHT_TRAIL_LEN - 1)
+            point = self._flight_point_ft(flight_s * fade)
+            if not self._drawable(point):
+                last = None
+                continue
+            px = self._project(point)
+            if last is not None:
+                shade = int(_lerp(60, 220, fade))
+                pygame.draw.line(surface, (shade, shade, shade), last, px, 2)
+            last = px
 
     def _draw_ball(self, surface, now_s):
-        ball = self._record.ball_at(now_s)
+        ball = self._ball_ft(now_s)
+        if not self._drawable(ball):
+            return
         px, py = self._project(ball)
         rx, ry = self._projected_radius(bat_contact.BALL_RADIUS_FT, ball[1])
+        if self._flight_s() > 0.0:
+            rx, ry = max(rx, _FLIGHT_BALL_MIN_PX), max(ry, _FLIGHT_BALL_MIN_PX)
         rect = pygame.Rect(round(px - rx), round(py - ry),
                            max(1, round(2 * rx)), max(1, round(2 * ry)))
         pygame.draw.ellipse(surface, gdt.FG, rect)
@@ -1011,28 +1250,24 @@ class SwingReplayOverlay:
         follow-through, which is one of the things `bat_path` is defined past
         contact for.
 
-        Drawn only at the end: during the swing it would be a second bat
-        moving in step with the first, which reads as a rendering fault rather
-        than a reference.
+        Drawn from contact on, and never before: during the swing it would be
+        a second bat moving in step with the first, which reads as a rendering
+        fault rather than a reference. The transport holds on the contact
+        frame, which is the time to find it.
         """
-        if self._elapsed_ms < self._replay_end_ms:
+        if self._replay_progress() < 1.0:
             return
-        fade = min(1.0, (self._elapsed_ms - self._replay_end_ms)
-                   / _FREEZE_HOLD_MS)
-        shade = int(_lerp(0, 90, fade))
-        if shade <= 2:
-            return
-        self._draw_bat(surface, 0.0, state=self._ghost,
-                       color=(shade, shade, shade))
+        self._draw_bat(surface, 0.0, state=self._ghost, color=(90, 90, 90))
 
     def _draw_contact_marker(self, surface):
         """Where the bat and the ball actually met.
 
         Falls back to where the barrel arrived when they never met at all — a
         whiff, where the gap between this mark and the ball is exactly what
-        the view is for. On contact the clip freezes *at* this instant, so the
-        mark sits on the drawn ball rather than somewhere neither the bat nor
-        the ball ever reached.
+        the view is for. On contact the transport holds *at* this instant, so
+        the mark sits on the drawn ball rather than somewhere neither the bat
+        nor the ball ever reached; it stays up while the ball flies away from
+        it.
         """
         if self._replay_progress() < 1.0:
             return
@@ -1101,8 +1336,8 @@ class SwingReplayOverlay:
         from: the distance between them is not worth a ray that appears to
         leave from somewhere the ball never was.
 
-        Frozen-frame only, like the contact marker and for the same reason —
-        until the two have met there is no direction yet.
+        From the contact frame on, like the contact marker and for the same
+        reason — until the two have met there is no direction yet.
         """
         if self._view != _VIEW_OVERHEAD or self._replay_progress() < 1.0:
             return
@@ -1161,20 +1396,16 @@ class SwingReplayOverlay:
             return [start,
                     tuple(start[i] + _SPRAY_RAY_FT * direction[i]
                           for i in range(3))]
-        # Only the part of the flight the view can hold. The rest is drawn by
-        # the animation, on a field.
+        # Only the first stretch of the flight. The ball itself flies the
+        # rest after the contact frame (`_flight_point_ft`).
         span = min(1.0, _SPRAY_RAY_FT / path.carry_ft)
-        points = []
-        for i in range(_SPRAY_TRACK_SAMPLES + 1):
-            fx, fy = path.point_ft(span * i / _SPRAY_TRACK_SAMPLES)
-            points.append((start[0] - fx, start[1] + fy, start[2]))
-        return points
+        return [self._field_to_world(
+                    start, *path.point_ft(span * i / _SPRAY_TRACK_SAMPLES))
+                for i in range(_SPRAY_TRACK_SAMPLES + 1)]
 
     # -- numbers ----------------------------------------------------------
 
     def _draw_stats(self, surface):
-        if self._elapsed_ms < _PHASE_INTRO_END:
-            return
         panel = self._panel_rect()
         rect = self._view_rect()
         fonts = self._f()

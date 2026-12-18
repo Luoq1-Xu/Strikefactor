@@ -107,7 +107,7 @@ Each pitcher except Misiorowski has a pre-trained Q-learning AI model (his start
 | **B** | Toggle Batter Visibility |
 | **V** | Review — PitchViz history and trajectory comparison |
 | **T** | Review — gameplay-camera pitch flight |
-| **R** | Review — latest swing, side/overhead/umpire analysis |
+| **R** | Review — latest swing, side/overhead/umpire analysis, then the ball off the bat |
 | **F** | Review — latest recorded ball/fielding play |
 | **G** | Send the highlighted runner one more base (Manual baserunning) |
 | **D** | Retreat the highlighted runner or cancel a queued advance |
@@ -132,7 +132,11 @@ and from inning/game results. Escape closes it without advancing the game.
   Up/Down select pitches. Use the timeline and event buttons to inspect contact,
   catches, misplays, wall impacts and throws. Hide History for a larger view.
 - Tab or the camera button cycles Swing's side, overhead and umpire (from
-  behind the plate, as you face the pitch) views. PitchViz and
+  behind the plate, as you face the pitch) views. On a ball in play or a foul,
+  Swing holds for a second on the contact frame, then follows the ball off the
+  bat — until it is caught, lands or hits the net, for at most 2 seconds — with
+  each camera pulling back to keep it in view and the speed easing up to 1×.
+  Space during the hold stops there; the CONTACT event jumps back to it. PitchViz and
   Pitch Flight default to 0.25×; Swing defaults to 1/12×. In these views, 1× is
   real pitch time: a 0.41-second pitch takes 1.64 seconds at 0.25×.
   Fielding defaults to 0.5× the **original animation**.

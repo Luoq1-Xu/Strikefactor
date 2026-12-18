@@ -37,6 +37,7 @@ from strikefactor.engine import contact_audio
 from strikefactor.gameplay import (
     ball_flight,
     batted_ball_path,
+    batted_flight,
     extra_bases,
     force_play,
     ground_roll,
@@ -618,6 +619,12 @@ GROUNDER_BOUNCE_PROFILE = {
     "sharp":     {"first_peak_px": 11.0, "spacing_px": 40.0},
 }
 GROUNDER_BOUNCE_COR_SQ      = 0.40
+# The scale those peaks were written at: a 16 px fielder for a 6 ft one, so
+# the sharp 11 px first hop is the "roughly chest height" above. The replay
+# reads the hops back in feet through this (`replay_flight`); through
+# `FT_TO_PX_Y`, the field's own vertical projection, the same hop came out at
+# 10 ft and a sharp grounder left the bat like a soft liner.
+GROUNDER_HOP_PX_PER_FT = 16.0 / 6.0
 GROUNDER_BOUNCE_MIN_PEAK_PX = 2.0
 GROUNDER_BOUNCE_MIN_COUNT   = 3
 GROUNDER_BOUNCE_MAX_COUNT   = 8
@@ -1077,66 +1084,12 @@ def _lerp(a, b, t):
 
 # ---- Flight deceleration ---------------------------------------------------
 #
-# A batted ball is slower when it reaches the grass than it was when it
-# left the bat, and `ground_roll` already says by how much. The flight did
-# not: horizontal motion was linear in time, so the ball crossed its whole
-# path at its *average* speed and then changed speed in a single frame at
-# the landing transition — down to 53% of it on a 90 mph grounder and to
-# 8% on a 45 mph roller, which is the ball visibly hitting a wall of
-# molasses the moment it reaches the outfield grass. Every shape had it
-# (0.61-0.95 across the airborne ones); the grounder is worst because its
-# whole path is the part where a ball is decelerating hardest.
-#
-# The fix is not a new model — it is the model that was already written
-# down. `ground_roll.grounder_landing_fraction` derives the end-of-path
-# speed by assuming a roughly uniform deceleration from v0 to v_end whose
-# time-average is the retention curve's `r * v0`; all that was missing was
-# for the animation to fly that profile instead of the average of it.
-# Velocity linear in time makes position quadratic, and parameterising on
-# `f` = landing speed / average speed gives the whole family at once:
-#
-#     p(u) = (2 - f) u - (1 - f) u²
-#
-# f = 1 is the old linear motion, f = 0 is a ball that dies exactly as it
-# arrives. It covers the same path in the same time as the linear one, so
-# `flight_time_s`, `duration_ms` and every whole-flight schedule built on
-# them are untouched; what changes is that the ball arrives travelling at
-# precisely the speed `_init_ball_on_ground` then hands to `ground_roll`.
-#
-# The implied contact speed, `(2 - f) * v_avg`, is the check that this is
-# physics and not an easing curve: on a grounder it comes out at the exit
-# velocity itself (v_avg = r·EV and v_end = (2r-1)·EV, so v0 = EV), and on
-# a 100 mph line drive at 145 ft/s against a horizontal component of 143.
-
-
-def _decel_path_fraction(u, end_speed_ratio):
-    """Fraction of the path covered at time fraction `u`.
-
-    `end_speed_ratio` is the ball's speed at landing over its average
-    speed across the flight. Clamped into [0, 1]: above 1 would mean a
-    ball that speeds up on its way down, and below 0 one that goes
-    backwards.
-    """
-    u = max(0.0, min(1.0, u))
-    f = max(0.0, min(1.0, end_speed_ratio))
-    return (2.0 - f) * u - (1.0 - f) * u * u
-
-
-def _decel_time_fraction(s, end_speed_ratio):
-    """Inverse of `_decel_path_fraction` — when the ball reaches `s`.
-
-    The positive root of `(1-f)u² - (2-f)u + s = 0`. Needed wherever the
-    defense asks "when does the ball get *here*" about a point partway
-    down the path, which is `_path_intercept` on the two low shapes.
-    """
-    s = max(0.0, min(1.0, s))
-    f = max(0.0, min(1.0, end_speed_ratio))
-    a = 1.0 - f
-    if a < 1e-9:
-        return s
-    b = 2.0 - f
-    disc = max(0.0, b * b - 4.0 * a * s)
-    return max(0.0, min(1.0, (b - math.sqrt(disc)) / (2.0 * a)))
+# How a batted ball slows along its path, `p(u) = (2 - f) u - (1 - f) u²`.
+# Lives in `batted_flight`, with the note on why, so the swing replay can
+# evaluate the same flight without importing pygame. The private names stay
+# because every pacing call in this file, and its tests, use them.
+_decel_path_fraction = batted_flight.decel_path_fraction
+_decel_time_fraction = batted_flight.decel_time_fraction
 
 
 def _arc_sine(a, b, peak, t, phase=None, ground=None):
@@ -2298,6 +2251,42 @@ class HitAnimation:
         if self.flight_path is None:
             return _lerp(HOME, self._hit_end, progress)
         return _to_screen(*self.flight_path.point_ft(progress))
+
+    @property
+    def replay_flight(self):
+        """This ball's flight as pure data, for the swing replay, or None.
+
+        Everything the replay needs to fly the ball off the bat exactly as
+        this animation flew it — the track, the arc, the pacing and the
+        grounder's hops — plus when the play stopped the ball's travel: the
+        moment a fielder secured it, or the moment it hit the backstop net.
+        None when the ball has no flight path (it was never set up).
+        """
+        if self.flight_path is None:
+            return None
+        per_s = 1000.0 * self.time_scale
+        end_s = end_label = None
+        if self._secured_at_ms is not None:
+            end_s = self._secured_at_ms / per_s
+            end_label = (batted_flight.CAUGHT if self._secured_in_flight
+                         else batted_flight.FIELDED)
+        net = getattr(self, "_foul_net_stop", None)
+        if net is not None and (end_s is None or net[1] / per_s < end_s):
+            end_s, end_label = net[1] / per_s, batted_flight.NET
+        peaks = getattr(self, "_grounder_peaks", None) if self.shape == "GROUNDER" else None
+        return batted_flight.BattedFlight(
+            path=self.flight_path,
+            launch_deg=self.launch_deg,
+            carry_ft=self._carry_ft,
+            flight_time_s=self.flight_time_s,
+            end_speed_ratio=self._flight_end_speed_ratio,
+            # The hops are stated in pixels of lift, at the figure scale
+            # their profile was written against.
+            hop_peaks_ft=(tuple(p / GROUNDER_HOP_PX_PER_FT for p in peaks)
+                          if peaks else ()),
+            end_s=end_s,
+            end_label=end_label,
+        )
 
     @property
     def distance_ft(self):

@@ -138,6 +138,11 @@ class SwingRecord:
     # this path's *tangent*, and on a bent flight those are two pictures.
     # None on a whiff, a take, or a foul played with the animation switched off.
     flight_path: object = None
+    # The whole flight that track belongs to, in three dimensions and in real
+    # time (`batted_flight.BattedFlight`): the arc, the pacing, a grounder's
+    # hops, and when the play stopped the ball. The replay flies the ball off
+    # the bat on it after the contact frame. None wherever `flight_path` is.
+    flight: object = None
     # The exact plate-frame aim already resolved by the gameplay engine.  The
     # record used to recompute it from the raw cursor. Carrying it keeps replay
     # on the collision path without consulting mutable difficulty settings.
@@ -630,6 +635,11 @@ def from_simulation(sim):
         # plate or sprayed past a pole.
         shape = getattr(sim, "_foul_shape", None)
 
+    # A foul played out of sight (foul animation off) never becomes
+    # `hit_animation`, but it was flown all the same.
+    anim = (getattr(sim, "hit_animation", None)
+            or getattr(sim, "_foul_play", None))
+
     return SwingRecord(
         trajectory=sim.trajectory,
         travel_time_s=sim.trajectory.travel_time,
@@ -658,10 +668,7 @@ def from_simulation(sim):
         # `_finalize_batted_ball` mirrors `fielder_role` and `play_margin_s`.
         # `cleanup()` is downstream of the animation finishing, so the track is
         # settled by the time this is built.
-        # A foul played out of sight (foul animation off) never becomes
-        # `hit_animation`, but it was flown all the same.
-        flight_path=getattr(getattr(sim, "hit_animation", None)
-                            or getattr(sim, "_foul_play", None),
-                            "flight_path", None),
+        flight_path=getattr(anim, "flight_path", None),
+        flight=getattr(anim, "replay_flight", None),
         resolved_aim_ft=sim.swing_aim_ft,
     )

@@ -30,7 +30,11 @@ previous/next event, three view-specific speeds and loop. Space restarts from a
 finished clip. Left/Right scrub in source-time increments, Home/End seek to the
 boundaries, 1/2/3 choose the labelled speed. Tab or the camera button cycles
 Swing's side, overhead and umpire (behind-the-plate) views without resetting
-playback. Remapped view shortcuts win over local transport shortcuts (except
+playback. Swing's transport also has a contact hold and a flight ramp: playing
+through contact dwells there for one wall-clock second (Space during it pauses
+on that frame; a seek onto contact does not hold again; every loop pass does),
+and from contact the rate eases from the chosen speed up to 1× over 200 ms of
+pitch time, so the flight is not 24 seconds long at 1/12×. Remapped view shortcuts win over local transport shortcuts (except
 close); conflicting local hints are suppressed and all those controls remain
 available as buttons.
 
@@ -44,7 +48,10 @@ adapter references so they cannot defeat recording eviction.
 - `gameplay/review_record.py`: frozen `ReviewRecord` and timestamped `PitchPoint`.
   Metadata includes the committed hand, count, bases and inning/session scope.
   Payloads are the existing pitch trajectory object, optional `SwingRecord`, and
-  optional `FieldingRecord`—not copies of their physical models.
+  optional `FieldingRecord`—not copies of their physical models. A batted
+  swing's `SwingRecord.flight` is `gameplay/batted_flight.BattedFlight`, read
+  off the `HitAnimation` that flew the ball (`replay_flight`): its track, arc,
+  pacing and hops, and when the play secured or stopped it.
 - `gameplay/review_store.py`: session-local identity, publication, latest-eligible
   lookup, ABS metadata revisions and fielding retention. IDs are allocated before
   the pitch is played, as `(session generation, sequence)`. They are independent
@@ -84,7 +91,7 @@ resuming saved GameDay state does not claim to restore unsaved replay clips.
 | View | Source | Clock / default |
 | --- | --- | --- |
 | PitchViz | Original screen samples, re-centred on the zone | Release-aligned pitch milliseconds; 0.25×; loop with a 400 ms source-time endpoint hold |
-| Swing | Existing `SwingRecord` and `SwingReplayOverlay` geometry/diagnostics | Swing-window pitch milliseconds; 1/12× |
+| Swing | Existing `SwingRecord` and `SwingReplayOverlay` geometry/diagnostics, then `SwingRecord.flight` | Swing-window pitch milliseconds, then up to 2 s of batted-ball flight; 1/12×, easing to 1× after contact |
 | Fielding | Existing immutable frames and `fielding_renderer.draw_frame` | Original-animation milliseconds; 0.5× |
 
 Pitch and Swing speed labels are literal fractions of real pitch time. A
@@ -99,7 +106,12 @@ flight holds while the longest finishes. Fielding
 samples its original collision/possession boundaries and does not interpolate
 through them. Swing embeds its original renderer without the old modal chrome;
 its projection is re-fitted isotropically when the history sidebar changes width.
-Seeking to the endpoint also completes the diagnostic ghost fade.
+Its diagnostics (contact mark, ghost bat, spray ray) appear on the contact frame
+and stay up through the flight. After contact the ball flies the animation's own
+flight from the contact point, until a fielder secured it, it landed (or a
+grounder's hops ended), it hit the backstop net, or 2 s; each camera pulls back
+to hold the plate and the ball, as a function of clip time alone, so scrubbing
+and playing draw the same frame.
 
 There is **no** continuous cross-view timeline or automatic pitch-to-field cut.
 Source times are explicit and never inferred from display FPS or normalized

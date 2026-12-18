@@ -704,3 +704,118 @@ def test_remapped_tab_still_opens_its_view_and_camera_button_still_works(game):
     assert panel.view == 'swing'
     click(panel, 'camera')
     assert panel.adapter().camera == 1
+
+
+# ---- The contact hold and the flight ramp -----------------------------------
+
+def _held(**kw):
+    """A swing-shaped transport: contact 180 ms in, 2 s of flight after it."""
+    fields = dict(speed=1 / 12, hold_at_ms=180.0, hold_wall_ms=1000.0,
+                  ramp_at_ms=180.0, ramp_ms=200.0)
+    fields.update(kw)
+    return Playback(2180.0, **fields)
+
+
+def test_playing_through_contact_holds_there_for_its_wall_clock_dwell():
+    p = _held()
+    for _ in range(200):
+        p.update(16)
+        if p.holding:
+            break
+    assert p.time_ms == 180.0 and p.holding and not p.paused
+    p.update(990)
+    assert p.time_ms == 180.0 and p.holding
+    p.update(20)
+    assert not p.holding and p.time_ms > 180.0
+
+
+def test_the_hold_is_not_a_pause_and_space_during_it_stays_on_contact():
+    p = _held()
+    while not p.holding:
+        p.update(16)
+    p.toggle()
+    assert p.paused and not p.holding and p.time_ms == 180.0
+    p.update(5000)
+    assert p.time_ms == 180.0
+    p.toggle()
+    p.update(16)
+    assert p.time_ms > 180.0, "resuming carries on into the flight, not into a second hold"
+
+
+def test_a_seek_onto_contact_does_not_hold_and_a_seek_cancels_one():
+    p = _held()
+    p.seek(180.0)
+    p.toggle()
+    p.update(16)
+    assert not p.holding and p.time_ms > 180.0
+    p = _held()
+    while not p.holding:
+        p.update(16)
+    p.seek(50.0)
+    assert not p.holding and p.paused
+
+
+def test_every_pass_of_a_loop_holds_again():
+    p = _held(loop=True, speed=1.0)
+    holds, was = 0, False
+    for _ in range(2000):
+        p.update(16)
+        if p.holding and not was:
+            holds += 1
+        was = p.holding
+    assert holds >= 3
+
+
+def test_the_flight_eases_up_to_real_time_after_contact():
+    p = _held()
+    assert p.rate_at(0.0) == pytest.approx(1 / 12)
+    assert p.rate_at(180.0) == pytest.approx(1 / 12)
+    assert 1 / 12 < p.rate_at(280.0) < 1.0
+    assert p.rate_at(380.0) == pytest.approx(1.0)
+    assert p.rate_at(2000.0) == pytest.approx(1.0)
+    # Never a slow-down: a clip already at or above real time stays there.
+    assert _held(speed=1.0).rate_at(1000.0) == pytest.approx(1.0)
+    # Two seconds of flight at the ramp take about two seconds, not 24.
+    p.seek(180.0)
+    p.toggle()
+    wall = 0
+    while p.time_ms < p.duration_ms:
+        p.update(16)
+        wall += 16
+    assert wall < 3000
+
+
+def test_a_plain_transport_has_no_hold_or_ramp():
+    p = Playback(2000, speed=.25)
+    p.update(16 * 200)
+    assert p.time_ms == pytest.approx(800) and not p.holding
+    assert p.rate_at(1500.0) == pytest.approx(.25)
+
+
+def _flown_swing():
+    from test_swing_replay import FLOWN, _flown_record
+    return _flown_record(**FLOWN["fly"])
+
+
+def test_a_swing_with_a_flight_holds_on_contact_and_names_the_flight_s_end(game):
+    from strikefactor.ui import review_views
+    swing = _flown_swing()
+    view = SwingView(game, SimpleNamespace(swing=swing))
+    contact = view.renderer.contact_ms()
+    p = view.playback
+    assert p.duration_ms == pytest.approx(view.renderer.review_duration_ms())
+    assert p.hold_at_ms == pytest.approx(contact) and p.ramp_at_ms == pytest.approx(contact)
+    assert p.hold_wall_ms == review_views.CONTACT_HOLD_WALL_MS
+    labels = [label for _, label in view.events]
+    assert labels == ["START", "CONTACT", view.renderer.flight_end_label]
+    assert view.events[1][0] == pytest.approx(contact)
+    assert "FLIGHT" in view.clock_label
+    p.step_event(view.events, 1)
+    assert p.time_ms == pytest.approx(contact) and p.paused
+
+
+def test_a_swing_without_a_flight_keeps_its_old_transport(game):
+    view = SwingView(game, SimpleNamespace(swing=make_record()))
+    assert view.playback.hold_at_ms is None and view.playback.ramp_at_ms is None
+    assert [label for _, label in view.events] == ["START", "CLIP END"]
+    assert view.clock_label == SwingView.clock_label
