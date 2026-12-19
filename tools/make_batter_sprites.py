@@ -34,17 +34,26 @@ following, SAM 2 cut-out and edge clean-up it reuses):
    separate object, and asked about a point on it, SAM as often returns the
    wall behind. The scene behind him doesn't move, so its median over the
    clip, with him masked out, is an empty background; the bat is the long
-   thin strip of changed pixels running out from his hands without a break.
-   Its pixels are the changed ones in a strip along that line. Frames where
-   the bat is hidden behind him get none.
-3. Takes the pitched ball out where it is next to him (the game draws its
+   thin strip of changed pixels running out from his hands without a break
+   (not counting the pitcher after contact: his kicking leg lines up with a
+   bat hidden behind the batter). Its pixels are the changed ones in a strip
+   along that line. Frames where the bat is hidden behind him get none.
+3. Takes the scenery out of the cut. SAM takes in sky, trees and grass seen
+   through the gaps between his arms and helmet, chin and forearm, and
+   legs. With his body and bat now cut out of every frame, the median of
+   what is left is the empty scene behind him (`clean_plate`), and whatever
+   of the cut matches it, or is plainly green or sky blue, goes
+   (`scenery_pixels`). debug.png shows what went in purple. Where he never
+   moves off a patch of the scene in one clip (between his arms and his
+   chest in the take), --plate-from the other clips' cuts fills it in.
+4. Takes the pitched ball out where it is next to him (the game draws its
    own).
-4. Scales every sprite so the batter in his stance (frame 1: helmet to the
+5. Scales every sprite so the batter in his stance (frame 1: helmet to the
    bottom of his feet, bat left out) is --height px, and stores every
    sprite's offset from his feet in that first frame. The game stands that
    point on the ground beside the plate, so his size and where the zone
    falls on him come from real feet, not from where a sprite was pasted.
-5. For a swing, records the contact frame (--contact, the source frame
+6. For a swing, records the contact frame (--contact, the source frame
    number where the bat meets the ball) and where the bat is in it, and the
    launch: the last frame before the hands move. For the take, the top of
    the leg kick and the frame the front foot comes down.
@@ -62,11 +71,16 @@ The Trout bank was cut from screen recordings of "MLB 13 The Show" batting
 practice with --crop 103 226 2813 1583 (the video inside the recording);
 the commands are in each cut's cut.json.
 
-Look at debug.png (with --debug) for each cut: the bat line found in every
-frame is drawn on it. Where it is wrong, --no-bat N drops it from sprite N
-and --bat N:X0,Y0,X1,Y1 sets it by hand (hands, then barrel tip, as fractions
-of the video frame). --add-point / --remove-point work as in the pitcher
-tool.
+Look at debug.png (with --debug) for each cut, or at debug/N.jpg beside
+sprite N: the bat line found in every frame is drawn on it, and what was
+taken out as scenery is purple. Where the bat is wrong, --no-bat N drops it
+from sprite N and --bat N:X0,Y0,X1,Y1 sets it by hand (hands, then barrel
+tip, as fractions of the video frame; cut.json gives each found bat that
+way as "bat_in_video"). Where SAM lost part of him (his helmet behind the
+bat, a hand), --add-point N:X,Y marks it, and --remove-point N:X,Y marks
+scenery to drop. Cutting his body out (SAM) is the slow step, so it is kept
+in OUT/.sam_cache and a cut run again with other settings redoes only the
+frames whose points changed (--fresh redoes them all).
 """
 
 import argparse
@@ -108,6 +122,22 @@ SWEET_SPOT_FRACTION = 0.8
 # its left edge.
 BAT_PIVOT_PAD = 12
 
+# The score bar along the top of the picture (fractions of the video:
+# x0, y0, x1, y1). A bat swung high can cross it, and its pitch count
+# changes during a clip, so nothing in it is taken as bat. Only the bar
+# itself: the bat in his stance runs up to the top of the picture beside it.
+HUD_BOX = (0.278, 0.0, 0.735, 0.07)
+
+# How close (max over BGR of the lightly blurred difference) a pixel of the
+# cut must be to the empty scene behind him to count as scenery, not him.
+# The empty scene of a still camera repeats to within 3 levels for 95% of
+# pixels (9 for 99%); he differs from what is behind him by far more.
+SCENERY_TOL = 12
+
+# The sky ends at the stadium's roof line, a third of the way down the
+# picture (fraction of the video's height).
+SKY_BOTTOM = 0.33
+
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Cut a batter's take and swings out of video into game sprites.")
@@ -145,6 +175,11 @@ def parse_args(argv=None):
     c.add_argument("--device", default=None)
     c.add_argument("--weights-dir", default=os.path.join(os.path.expanduser("~"), ".cache", "strikefactor-sprites"))
     c.add_argument("--debug", action="store_true", help="also write debug.png: every frame with its mask and bat")
+    c.add_argument("--plate-from", action="append", default=[], metavar="DIR",
+                   help="another cut of the same camera (same --crop): where he never moves off the scene "
+                        "behind him in this clip, use what that one shows")
+    c.add_argument("--fresh", action="store_true",
+                   help="cut his body out of every frame again (SAM) instead of using OUT/.sam_cache")
 
     b = sub.add_parser("bank", help="put the cuts together into the game's swing bank",
                        formatter_class=argparse.ArgumentDefaultsHelpFormatter)
@@ -189,17 +224,21 @@ def bat_background(small, kps, body_h):
     return bg
 
 
-def find_bat(frame_small, bg, kp, body_h, hands):
+def find_bat(frame_small, bg, kp, body_h, hands, exclude=None):
     """The bat in one frame (analysis px): (hands, tip, width) or None.
 
     The candidates are pixels that differ from the empty background and are
-    not his body. The bat is the direction out from his hands with the most
-    of them in a thin strip; its tip is where they run out."""
+    not his body, nor anyone else (`exclude`: the pitcher, whose kicking leg
+    lines up with a hidden bat in the follow-through). The bat
+    is the direction out from his hands with the most of them in a thin
+    strip; its tip is where they run out."""
     h, w = frame_small.shape[:2]
     d = np.abs(frame_small.astype(np.float32) - bg).max(axis=2)
     fg = np.nan_to_num(d, nan=0.0) > 28
     body = mp.body_region(kp, (h, w), body_h, scale=0.9) > 0
     cand = (fg & ~body).astype(np.uint8)
+    if exclude is not None:
+        cand &= 1 - exclude
     cand = cv2.morphologyEx(cand, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
     ys, xs = np.nonzero(cand)
     dx, dy = xs - hands[0], ys - hands[1]
@@ -265,17 +304,43 @@ def find_bat(frame_small, bg, kp, body_h, hands):
     reach = min(span[1], np.percentile(rr[inside], 98), 0.52 * body_h)
     width = float(np.clip(2.2 * np.median(np.abs(np.radians(da[on])) * rr[on]), 0.012 * body_h, 0.05 * body_h))
     u = np.array([math.cos(math.radians(a)), math.sin(math.radians(a))])
-    return np.asarray(hands, float), np.asarray(hands, float) + u * reach, width
+    hands = np.asarray(hands, float)
+    # The line itself, fitted to the bat's own pixels: the wrists the pose
+    # model gives are under his gloves, not on the handle, and a line pinned
+    # to them runs beside the bat near his hands (through the gap between
+    # the handle and his forearm, where the sky shows).
+    run_px = on & (rr >= span[0]) & (rr <= reach)
+    if run_px.sum() >= 10:
+        pts = np.stack([xs[sel][run_px], ys[sel][run_px]], axis=1).astype(np.float32)
+        vx, vy, x0, y0 = cv2.fitLine(pts, cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+        v = np.array([vx, vy], float)
+        if v @ u < 0:
+            v = -v
+        if v @ u > math.cos(math.radians(12)):
+            p0 = np.array([x0, y0], float)
+            hands = p0 + v * ((hands - p0) @ v)
+            u = v
+    return hands, hands + u * reach, width
 
 
-def bat_mask(frame, bg_full, hands, tip, width, body_h, body):
+def hud_box(shape):
+    """The score bar (frame-sized uint8 0/1)."""
+    h, w = shape[:2]
+    m = np.zeros((h, w), np.uint8)
+    x0, y0, x1, y1 = HUD_BOX
+    m[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)] = 1
+    return m
+
+
+def bat_mask(frame, bg_full, hands, tip, width, body_h, body, exclude=None):
     """The bat's pixels (uint8 0/1, frame-sized): inside a strip along the
-    bat line, those that differ from the empty background, or where the
-    background is never seen (he is always in front of it), and the middle
-    of the strip out to the last of them. SAM, asked about a point on a thin
+    bat line, those that differ from the empty background, or in the middle
+    of the strip where the background is never seen (he is always in front
+    of it), and the middle of the strip out to the last of them. SAM, asked about a point on a thin
     bat, as often returns the wall behind it; the strip can't take in more
     than the bat. Bits that don't touch him or the bat's main piece (a crowd
-    pixel that changed) go."""
+    pixel that changed) go, and so does anything in `exclude` (the score
+    bar)."""
     u = (tip - hands) / max(np.hypot(*(tip - hands)), 1e-6)
     a = hands - u * 0.03 * body_h  # the knob sticks out past his hands
     b = tip + u * 0.01 * body_h
@@ -285,12 +350,18 @@ def bat_mask(frame, bg_full, hands, tip, width, body_h, body):
     diff = np.abs(frame.astype(np.float32) - bg_full).max(axis=2)
     diff = cv2.GaussianBlur(diff, (0, 0), 1.0)
     # Not the grass, the green wall or the sky: a fast bat is smeared with
-    # what is behind it, and those edge pixels change enough to pass. Nor the score
-    # bar along the top of the picture, where a bat swung high runs into it.
+    # what is behind it, and those edge pixels change enough to pass.
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     sky = ((hsv[..., 0] >= 90) & (hsv[..., 0] <= 135) & (hsv[..., 1] > 12) & (hsv[..., 2] > 140)).astype(np.uint8)
-    m = band & (((diff > 22) & known) | ~known).astype(np.uint8) & (1 - mp.grass_pixels(frame)) & (1 - sky)
-    m[:int(0.075 * m.shape[0])] = 0
+    if exclude is None:
+        exclude = np.zeros_like(band)
+    # Where the background is never seen, only the middle of the strip: the
+    # wall between the handle and his chest, never seen either, is not bat.
+    middle = np.zeros_like(band)
+    cv2.line(middle, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), 1, max(3, int(round(0.8 * width))))
+    m = band & ((diff > 22) & known).astype(np.uint8) | middle & (~known).astype(np.uint8)
+    m &= (1 - mp.grass_pixels(frame)) & (1 - sky)
+    m &= 1 - exclude
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, mp.disk(mp.odd(0.6 * width)))
     # A bat has no gaps. Its light handle against the sky, or a stretch of it
     # smeared across a wall, can differ too little from what is behind to
@@ -303,7 +374,7 @@ def bat_mask(frame, bg_full, hands, tip, width, body_h, body):
         end = a + u * np.percentile(along, 98)
         core = np.zeros_like(m)
         cv2.line(core, (int(a[0]), int(a[1])), (int(end[0]), int(end[1])), 1, max(3, int(round(0.8 * width))))
-        core[:int(0.075 * m.shape[0])] = 0
+        core &= 1 - exclude
         m |= core
     n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
     if n > 2:
@@ -325,6 +396,164 @@ def ball_blobs(small, i, hands, body_h):
         if 0.25 * area <= a <= 3 * area and np.hypot(x - hands[0], y - hands[1]) < 0.75 * body_h:
             out.append((x, y, math.sqrt(a / math.pi)))
     return out
+
+
+def others_mask(dets_i, pick, shape, own_box):
+    """Everyone else the pose model found (the pitcher), as the region
+    around their joints (uint8 0/1, in the detections' px): not their box,
+    which at contact the barrel, pointing at the pitcher, lies across. A
+    second detection of the batter himself (a box mostly on his) is left
+    out."""
+    m = np.zeros(shape[:2], np.uint8)
+    for j, (b, kp) in enumerate(zip(*dets_i)):
+        if j == pick or mp.iou(b, own_box) > 0.3:
+            continue
+        m |= (mp.body_region(kp, shape, float(b[3] - b[1])) > 0).astype(np.uint8)
+    return m
+
+
+# ------------------------------------------------------------------ scenery
+
+def unpack(packed, shape):
+    """A mask kept np.packbits'd (an 83-frame clip's masks are 1.1 GB
+    unpacked) back to uint8 0/1."""
+    return np.unpackbits(packed, count=shape[0] * shape[1]).reshape(shape)
+
+
+def clean_plate(frames, his_mask, hidden_bat, body_h, fallback, max_frames=48):
+    """The scene behind him (frame px, float32 BGR, -1 where it is never
+    seen, or seen to change): per pixel, the median over the clip of the
+    frames where neither he nor his bat is there. `his_mask(n)` is his body and bat in frame n,
+    `hidden_bat` the frames whose bat wasn't found (hands, reach) and could
+    be anywhere around his hands. The camera doesn't move (sub-pixel over a
+    clip), so no warping. Outside where he ever is, `fallback`."""
+    n = len(frames)
+    pick = sorted(set(np.linspace(0, n - 1, min(max_frames, n)).round().astype(int).tolist()))
+    k = mp.disk(mp.odd(0.03 * body_h))
+    excl = []
+    union = np.zeros(frames[0].shape[:2], np.uint8)
+    for j in pick:
+        e = cv2.dilate(his_mask(j), k)
+        if hidden_bat[j] is not None:
+            (hx, hy), r = hidden_bat[j]
+            cv2.circle(e, (int(hx), int(hy)), int(r), 1, -1)
+        excl.append(e)
+        union |= e
+    plate = fallback.astype(np.float32).copy()
+    ys, xs = np.nonzero(union)
+    if not len(ys):
+        return plate
+    pad = int(0.1 * body_h)
+    H, W = union.shape
+    x0, x1 = max(0, xs.min() - pad), min(W, xs.max() + pad + 1)
+    y0, y1 = max(0, ys.min() - pad), min(H, ys.max() + pad + 1)
+    for r0 in range(y0, y1, 64):
+        r1 = min(y1, r0 + 64)
+        stack = np.stack([frames[j][r0:r1, x0:x1] for j in pick]).astype(np.float32)
+        hide = np.stack([e[r0:r1, x0:x1] for e in excl]).astype(bool)
+        stack[hide] = np.nan
+        # Quartiles of the looks at each pixel (np.sort puts the NaNs last;
+        # np.nanpercentile is 50x slower).
+        looks = (~hide).sum(0)
+        srt = np.sort(stack, axis=0)
+
+        def quantile(q):
+            k = np.clip(np.floor(q * (looks - 1)).astype(np.int64), 0, len(pick) - 1)
+            return np.take_along_axis(srt, k[None, ..., None].repeat(3, axis=-1), axis=0)[0]
+
+        q1, med, q3 = quantile(0.25), quantile(0.5), quantile(0.75)
+        # Too few looks, or looks that disagree (the scene moves there: the
+        # crowd, a flag; or a frame whose cut missed part of him left him in):
+        # not known.
+        med[(looks < 3) | ((q3 - q1).max(axis=2) > 20)] = -1
+        plate[r0:r1, x0:x1] = med
+    return plate
+
+
+def green_pixels(frame):
+    """Plainly green (grass, trees, the outfield wall), uint8 0/1. Less
+    saturated than `make_pitcher_sprites.grass_pixels` takes: the trees
+    behind his head in the shade are a dull green. Nothing on him is green,
+    and the bounce light off the grass on his white pants is far paler."""
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    return ((hsv[..., 0] >= 33) & (hsv[..., 0] <= 90) & (hsv[..., 1] >= 45) & (hsv[..., 2] >= 40)).astype(np.uint8)
+
+
+def despill_green(sprite):
+    """No colour on him is greener than its red or blue: the half-tone edge
+    pixels left between him and the trees or grass (a blend of both) lose
+    their green tint and read as shadow on the game's black."""
+    rgb = sprite[..., :3]
+    rgb[..., 1] = np.minimum(rgb[..., 1], np.maximum(rgb[..., 0], rgb[..., 2]))
+    return sprite
+
+
+def scenery_pixels(frame, plate, body, kp, body_h):
+    """What of his cut-out is the scene behind him (uint8 0/1): sky, trees
+    or grass SAM took in through a gap (between his arms and his helmet, his
+    chin and his forearm, his legs) or along his outline.
+
+    A pixel is scenery where it matches the empty scene behind him to within
+    SCENERY_TOL, or is plainly grass or tree green (nothing on him is), or
+    plainly sky blue along his outline (above SKY_BOTTOM). Taken as a whole
+    piece, and only a piece that is either on his outline or big enough to
+    be a gap and not mostly white: a pixel of him that happens to match what
+    is behind it is a speck inside him, and his white gloves can match a
+    cloud. Below his belt, near-white matches stay: that is his pants over
+    the chalk of the batter's box."""
+    known = (plate[..., 0] >= 0).astype(np.uint8)
+    known = cv2.erode(known, np.ones((5, 5), np.uint8))
+    f = cv2.GaussianBlur(frame, (0, 0), 1.0).astype(np.float32)
+    pb = cv2.GaussianBlur(np.where(plate >= 0, plate, 0).astype(np.float32), (0, 0), 1.0)
+    d = np.abs(f - pb).max(axis=2)
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    hh, ss, vv = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    match = ((d < SCENERY_TOL) & (known > 0)).astype(np.uint8)
+    hips = kp[[L_HIP, R_HIP]]
+    if (hips[:, 2] > 0.3).any():
+        belt = int(hips[hips[:, 2] > 0.3, 1].mean())
+        white = (ss < 40) & (vv > 170)
+        match[belt:][white[belt:]] = 0
+    match |= green_pixels(frame)
+    band = body & (1 - cv2.erode(body, mp.disk(mp.odd(0.05 * body_h))))
+    sky = ((hh >= 95) & (hh <= 125) & (ss >= 45) & (vv >= 150)).astype(np.uint8)
+    # Only up where the sky is: his white pants in shade under a blue sky
+    # are as blue.
+    sky[int(SKY_BOTTOM * sky.shape[0]):] = 0
+    match |= sky & band
+    match &= body
+    match = cv2.morphologyEx(match, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    outline = body & (1 - cv2.erode(body, np.ones((3, 3), np.uint8)))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(match, connectivity=8)
+    if n < 2:
+        return match
+    on_outline = np.zeros(n, bool)
+    on_outline[np.unique(lab[outline > 0])] = True
+    # A gap he closes all round (sky between his forearm and his shoulder)
+    # is scenery once it is more than a speck, unless it is mostly white:
+    # his gloves against a cloud.
+    whitish = ((ss < 40) & (vv > 170)).astype(np.float32)
+    white_share = np.bincount(lab.ravel(), weights=whitish.ravel(), minlength=n) / np.maximum(
+        st[:, cv2.CC_STAT_AREA], 1)
+    gap = (st[:, cv2.CC_STAT_AREA] >= 0.0002 * body_h * body_h) & (white_share < 0.5)
+    keep = on_outline | gap
+    keep[0] = False
+    return keep[lab].astype(np.uint8)
+
+
+def tidy(m, body_h):
+    """After scenery is taken out: drop specks and slivers left hanging,
+    and smooth the outline, without closing the gaps just opened."""
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, mp.disk(mp.odd(0.006 * body_h)))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    if n > 2:
+        big = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+        near = cv2.dilate((lab == big).astype(np.uint8), mp.disk(mp.odd(0.03 * body_h)))
+        for j in range(1, n):
+            if j != big and not (st[j, cv2.CC_STAT_AREA] > 0.01 * st[big, cv2.CC_STAT_AREA] and near[lab == j].any()):
+                m[lab == j] = 0
+    smooth = cv2.GaussianBlur(m.astype(np.float32), (0, 0), max(0.8, 0.003 * body_h))
+    return (smooth > 0.5).astype(np.uint8)
 
 
 # ------------------------------------------------------------------ events
@@ -397,6 +626,7 @@ def cut(args):
 
     pose = YOLO(os.path.join(args.weights_dir, args.pose_model))
     dets = mp.detect_people(pose, small, args.device)
+    del pose
     boxes, kps, found, picks = mp.track_pitcher(dets, small[0].shape)
     cams, weak = mp.camera_path(small, boxes)
     if weak:
@@ -439,11 +669,22 @@ def cut(args):
     bg_full = cv2.warpAffine(np.nan_to_num(bg, nan=-1.0), to_full[:2], (cw, ch), flags=cv2.INTER_LINEAR,
                              borderMode=cv2.BORDER_CONSTANT, borderValue=(-1, -1, -1))
     bg_full[(bg_full < 0).any(axis=2)] = -1
-    seg = mp.Segmenter(os.path.join(args.weights_dir, args.sam_model), args.device)
     full = mp.read_full_frames(args.video, [src_idx[i] for i in keys])
-    sprites, origins, bats, debug = [], [], [], []
-    scale = anchor = None
-    prev_hands = None
+    hud = hud_box((ch, cw))
+
+    # 1. His body in every frame (SAM). Slow, so kept in .sam_cache beside
+    # the sprites: a cut run again with other --bat / --no-bat settings
+    # reuses it, and a frame is cut again only when its --add-point /
+    # --remove-point marks change (or with --fresh).
+    cache_dir = os.path.join(args.out, ".sam_cache")
+    os.makedirs(cache_dir, exist_ok=True)
+    cache_index = os.path.join(cache_dir, "index.json")
+    cache = {}
+    if os.path.exists(cache_index) and not args.fresh:
+        with open(cache_index) as f:
+            cache = json.load(f)
+    seg = None
+    rows = []
     for n, i in enumerate(keys):
         frame = full[src_idx[i]][cy:cy + ch, cx:cx + cw]
         box = mp.apply(to_full, boxes[i].reshape(2, 2)).ravel()
@@ -457,47 +698,177 @@ def cut(args):
                 o[:, :2] = mp.apply(to_full, o[:, :2])
                 others.append((mp.apply(to_full, ob.reshape(2, 2)).ravel(), o))
         cam_full = to_full @ cams[i] @ to_small
+        adds, rems = add_points.get(n + 1, ()), remove_points.get(n + 1, ())
+        key = str(int(src_idx[i]))
+        marks = [[list(map(float, p)) for p in adds], [list(map(float, p)) for p in rems],
+                 [cx, cy, cw, ch], args.sam_model]
+        cached = cache.get(key)
+        body = None
+        from_cache = False
+        if cached is not None and cached["marks"] == marks:
+            img = cv2.imread(os.path.join(cache_dir, f"{key}.png"), cv2.IMREAD_GRAYSCALE)
+            if img is not None:
+                body = np.zeros((ch, cw), np.uint8)
+                x, y = cached["at"]
+                body[y:y + img.shape[0], x:x + img.shape[1]] = img > 127
+                from_cache = True
+        if body is None:
+            if seg is None:
+                seg = mp.Segmenter(os.path.join(args.weights_dir, args.sam_model), args.device)
+            body = mp.segment(seg, frame, box, kp, others, body_h, None, adds, rems)
+            if not body.any():
+                sys.exit(f"empty mask at t={times[i]:.3f}s")
+            ys, xs = np.nonzero(body)
+            cv2.imwrite(os.path.join(cache_dir, f"{key}.png"),
+                        body[ys.min():ys.max() + 1, xs.min():xs.max() + 1] * 255)
+            cache[key] = {"at": [int(xs.min()), int(ys.min())], "marks": marks}
+            with open(cache_index, "w") as f:
+                json.dump(cache, f)
+        rows.append(dict(i=i, frame=frame, box=box, kp=kp, body_h=body_h, cam=cam_full, body=np.packbits(body)))
+        print(f"  body {n + 1}/{len(keys)} t={times[i]:.3f}s{' (cached)' if from_cache else ''}",
+              flush=True)
 
-        body = mp.segment(seg, frame, box, kp, others, body_h, None,
-                          add_points.get(n + 1, ()), remove_points.get(n + 1, ()))
+    # 2. The bat in every frame, against the empty background of the clip
+    # made with his body only roughly masked out.
+    prev_hands = None
+    for n, r in enumerate(rows):
+        i = r["i"]
+        hs = hands_point(kps[i], prev_hands)
+        prev_hands = hs
+        r["hands_small"] = hs
+        r["balls"] = ball_blobs(small, i, hs, ref_h)
+        # Up to contact the bat is in front of the pitcher in the
+        # picture (at contact the barrel lies along his kicked-back leg), so
+        # he is taken out of the search only after that.
+        excl_small = None
+        if args.kind == "take" or i > events["contact"]:
+            excl_small = others_mask(dets[i], picks[i], small[i].shape, boxes[i])
+        bat = None
+        if n + 1 in bat_by_hand:
+            (h0, h1), = bat_by_hand[n + 1]
+            bat = (np.array(h0), np.array(h1), 0.025 * r["body_h"])
+        elif n + 1 not in no_bat:
+            found_bat = find_bat(small[i], bg, kps[i], ref_h, hs, excl_small)
+            if found_bat is not None:
+                h0, h1, wdt = found_bat
+                bat = (mp.apply(to_full, [h0])[0], mp.apply(to_full, [h1])[0], wdt / k_small)
+        r["bat"] = bat
+        if bat is not None:
+            body = unpack(r["body"], (ch, cw))
+            r["bat_mask"] = np.packbits(bat_mask(r["frame"], bg_full, bat[0], bat[1], bat[2], r["body_h"], body, hud))
+        else:
+            r["bat_mask"] = None
+
+    # 3. The empty scene behind him, now with his body and bat cut out
+    # exactly, and from that, the bat again and the scenery SAM took in.
+    hidden = []
+    for n, r in enumerate(rows):
+        if r["bat"] is None and n + 1 not in no_bat:
+            hidden.append((mp.apply(to_full, [r["hands_small"]])[0], 0.6 * r["body_h"]))
+        else:
+            hidden.append(None)
+    def his_mask(n):
+        m = unpack(rows[n]["body"], (ch, cw))
+        if rows[n]["bat_mask"] is not None:
+            m |= unpack(rows[n]["bat_mask"], (ch, cw))
+        return m
+
+    plate = clean_plate([r["frame"] for r in rows], his_mask, hidden, ref_h / k_small, bg_full)
+    for r in rows:
+        del r["bat_mask"]
+    # Kept for the other clips' cuts (--plate-from), this clip's own.
+    known = plate[..., 0] >= 0
+    cv2.imwrite(os.path.join(cache_dir, "plate.png"),
+                np.dstack([np.clip(plate, 0, 255).astype(np.uint8), known.astype(np.uint8) * 255]))
+    # Where he never moves off it in this clip (between his arms and his
+    # chest in the stance), another clip of the same camera may show it.
+    others = []
+    for d in args.plate_from:
+        img = cv2.imread(os.path.join(d, ".sam_cache", "plate.png"), cv2.IMREAD_UNCHANGED)
+        if img is None or img.shape[:2] != plate.shape[:2]:
+            print(f"  no empty scene of the same size in {d}: cut it first (same --crop)")
+            continue
+        others.append(np.where(img[..., 3:] > 0, img[..., :3].astype(np.float32), np.nan))
+    if others:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            fill = np.nanmedian(np.stack(others), axis=0)
+        gap = ~known & np.isfinite(fill[..., 0])
+        plate[gap] = fill[gap]
+        print(f"  {int(gap.sum())} px of the empty scene filled in from {len(others)} other clips")
+    print("  empty scene behind him made", flush=True)
+    if args.debug:
+        pv = np.where(plate >= 0, plate, 0).astype(np.uint8)
+        pv[plate[..., 0] < 0] = (255, 0, 255)
+        cv2.imwrite(os.path.join(args.out, "plate.jpg"), cv2.resize(pv, None, fx=0.5, fy=0.5))
+
+    sprites, origins, bats, bats_src, debug = [], [], [], [], []
+    scale = anchor = None
+    for n, r in enumerate(rows):
+        i, frame, body_h, bat = r["i"], r["frame"], r["body_h"], r["bat"]
+        body = unpack(r["body"], (ch, cw))
+        scenery = scenery_pixels(frame, plate, body, r["kp"], body_h)
+        body &= 1 - scenery
+        body = tidy(body, body_h)
         if not body.any():
-            sys.exit(f"empty mask at t={times[i]:.3f}s")
+            sys.exit(f"nothing left of him at t={times[i]:.3f}s")
         if n == 0:
             # His height and where he stands, from his body alone: the bat
             # sticks up above his helmet in the stance.
             ys, xs = np.nonzero(body)
-            if not len(ys):
-                sys.exit("no batter in the first frame")
-            scale = args.height / (ys.max() - ys.min() + 1) / float(np.linalg.norm(cam_full[:2, 0]))
+            scale = args.height / (ys.max() - ys.min() + 1) / float(np.linalg.norm(r["cam"][:2, 0]))
             feet = ys >= ys.max() - 0.04 * (ys.max() - ys.min())
-            anchor = mp.apply(cam_full, [[xs[feet].mean(), ys.max() + 1]])[0] * scale
-
-        hs = hands_point(kps[i], prev_hands)
-        prev_hands = hs
-        bat = None
-        if n + 1 in bat_by_hand:
-            (h0, h1), = bat_by_hand[n + 1]
-            bat = (np.array(h0), np.array(h1), 0.025 * body_h)
-        elif n + 1 not in no_bat:
-            found_bat = find_bat(small[i], bg, kps[i], ref_h, hs)
-            if found_bat is not None:
-                h0, h1, wdt = found_bat
-                bat = (mp.apply(to_full, [h0])[0], mp.apply(to_full, [h1])[0], wdt / k_small)
+            anchor = mp.apply(r["cam"], [[xs[feet].mean(), ys.max() + 1]])[0] * scale
         mask = body
         if bat is not None:
-            mask = body | bat_mask(frame, bg_full, bat[0], bat[1], bat[2], body_h, body)
-        for bx, by, br in ball_blobs(small, i, hs, ref_h):
-            frame, mask = mp.erase_ball(frame, mask, mp.apply(to_full, [[bx, by]])[0], br / k_small)
-        sprite, origin = mp.cutout_to_game(frame, mask, cam_full, scale, body_h)
+            bm = bat_mask(frame, plate, bat[0], bat[1], bat[2], body_h, body, hud)
+            # A swung bat is a smear, half sky or wall. Nothing on a bat (black
+            # barrel, tan or white handle) or on the hands holding it is bluer
+            # or greener than it is red, so such a pixel in the bat's strip is
+            # made grey: it reads as a blurred bat, not a pale blue streak.
+            frame = frame.copy()
+            on = bm > 0
+            px = frame[on].astype(np.float32)
+            bad = (px[:, 0] > px[:, 2]) | (px[:, 1] > px[:, 2] + 5)
+            grey = px[bad] @ np.array([0.114, 0.587, 0.299], np.float32)
+            px[bad] = grey[:, None]
+            frame[on] = np.clip(px, 0, 255).astype(np.uint8)
+            # `cutout_to_game` shrinks the cut-out by its soft edge, about
+            # 0.004 of his height each side; a thin bat would lose its middle
+            # to that, so it goes in that much fatter.
+            mask = body | cv2.dilate(bm, mp.disk(2 * max(1, int(round(0.004 * body_h))) + 1))
+        pre_ball = mask.copy() if os.environ.get("BATTER_DUMP") else None
+        for bx, by, br in r["balls"]:
+            xy = mp.apply(to_full, [[bx, by]])[0]
+            # A blob on the bat line away from contact is the swung bat
+            # itself (a short smear of it reads as a ball): left alone, or
+            # the bat is cut in two.
+            if bat is not None and not (args.kind == "swing" and i == events["contact"]):
+                u = (bat[1] - bat[0]) / max(np.hypot(*(bat[1] - bat[0])), 1e-6)
+                t = np.clip((xy - bat[0]) @ u, -0.05 * body_h, np.hypot(*(bat[1] - bat[0])))
+                if np.hypot(*(xy - (bat[0] + u * t))) < 1.5 * bat[2] + br / k_small:
+                    continue
+            frame, mask = mp.erase_ball(frame, mask, xy, br / k_small)
+        if pre_ball is not None and str(n + 1) in os.environ["BATTER_DUMP"].split(","):
+            np.savez_compressed(os.path.join(args.out, f".sam_cache/dump_{n + 1}.npz"), pre_ball=pre_ball, mask=mask,
+                                balls=np.array([mp.apply(to_full, [[bx, by]])[0].tolist() + [br / k_small]
+                                                for bx, by, br in r["balls"]]))
+        sprite, origin = mp.cutout_to_game(frame, mask, r["cam"], scale, body_h)
+        sprite = despill_green(sprite)
         sprites.append(sprite)
         origins.append(origin)
         if bat is not None:
-            g = mp.apply(cam_full, [bat[0], bat[1]]) * scale - anchor
+            g = mp.apply(r["cam"], [bat[0], bat[1]]) * scale - anchor
             bats.append([[round(float(v), 1) for v in g[0]], [round(float(v), 1) for v in g[1]]])
+            # As --bat takes it: fractions of the video frame, hands then tip.
+            bats_src.append(",".join(f"{v:.4f}" for p in bat[:2]
+                                     for v in ((p[0] + cx) / full_shape[1], (p[1] + cy) / full_shape[0])))
         else:
             bats.append(None)
+            bats_src.append(None)
         if args.debug:
-            debug.append((frame, mask, kp, bat))
+            debug.append(debug_tile(frame, mask, bat, scenery))
+        del r["body"]
         print(f"  {n + 1}/{len(keys)} t={times[i]:.3f}s {sprite.shape[1]}x{sprite.shape[0]}"
               f"{'' if bat is not None else ' (no bat)'}", flush=True)
 
@@ -512,7 +883,7 @@ def cut(args):
         "events": {k: sprite_of.get(v, None) for k, v in events.items()},
         "frames": [{"sprite": n + 1, "source_frame": int(src_idx[i]), "video_time": round(float(times[i]), 4),
                     "offset": offsets[n], "size": [int(sprites[n].shape[1]), int(sprites[n].shape[0])],
-                    "bat": bats[n]}
+                    "bat": bats[n], "bat_in_video": bats_src[n]}
                    for n, i in enumerate(keys)],
         "camera_unsure_at": [round(float(times[i]), 3) for i in weak],
     }
@@ -562,28 +933,41 @@ def write_cut_sheet(path, sprites, meta):
     sheet.save(path)
 
 
-def write_cut_debug(path, debug):
+def debug_tile(frame, mask, bat, scenery, height=400):
+    """One frame for debug.png: the cut lit, the rest dimmed, what was
+    taken out as scenery in purple and the bat line found in orange."""
     from PIL import Image
-    tiles = []
-    for frame, mask, kp, bat in debug:
-        v = frame.copy()
-        v[mask == 0] = (0.35 * v[mask == 0]).astype(np.uint8)
-        if bat is not None:
-            cv2.line(v, tuple(int(c) for c in bat[0]), tuple(int(c) for c in bat[1]), (0, 200, 255), 4)
-        ys, xs = np.nonzero(mask)
-        if len(ys):
-            x0, y0 = max(0, xs.min() - 60), max(0, ys.min() - 60)
-            v = v[y0:ys.max() + 60, x0:xs.max() + 60]
-        t = cv2.cvtColor(v, cv2.COLOR_BGR2RGB)
-        t = cv2.resize(t, (int(t.shape[1] * 300 / t.shape[0]), 300))
-        tiles.append(Image.fromarray(t))
+    ys, xs = np.nonzero(mask)
+    x0, y0 = (max(0, xs.min() - 60), max(0, ys.min() - 60)) if len(ys) else (0, 0)
+    x1, y1 = (xs.max() + 60, ys.max() + 60) if len(ys) else frame.shape[1::-1]
+    v = frame[y0:y1, x0:x1].copy()
+    m, sc = mask[y0:y1, x0:x1], scenery[y0:y1, x0:x1]
+    v[m == 0] = (0.35 * v[m == 0]).astype(np.uint8)
+    v[sc > 0] = (0.5 * v[sc > 0] + [100, 0, 110]).astype(np.uint8)
+    k = height / v.shape[0]
+    t = cv2.resize(cv2.cvtColor(v, cv2.COLOR_BGR2RGB), (int(v.shape[1] * k), height), interpolation=cv2.INTER_AREA)
+    if bat is not None:
+        a, b = (bat[0] - (x0, y0)) * k, (bat[1] - (x0, y0)) * k
+        cv2.line(t, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), (255, 160, 0), 1, cv2.LINE_AA)
+    return Image.fromarray(t)
+
+
+def write_cut_debug(path, tiles):
+    """debug.png, and each frame's tile on its own in debug/N.jpg (to set
+    beside sprite N when checking it)."""
+    from PIL import Image
+    folder = os.path.join(os.path.dirname(path), "debug")
+    os.makedirs(folder, exist_ok=True)
+    for n, t in enumerate(tiles):
+        t.save(os.path.join(folder, f"{n + 1}.jpg"), quality=90)
     cols = 8
+    h = tiles[0].height
     W = max(sum(t.width for t in tiles[k:k + cols]) for k in range(0, len(tiles), cols))
-    sheet = Image.new("RGB", (W, 300 * ((len(tiles) + cols - 1) // cols)))
+    sheet = Image.new("RGB", (W, h * ((len(tiles) + cols - 1) // cols)))
     for k in range(0, len(tiles), cols):
         x = 0
         for t in tiles[k:k + cols]:
-            sheet.paste(t, (x, 300 * (k // cols)))
+            sheet.paste(t, (x, h * (k // cols)))
             x += t.width
     sheet.save(path)
 
