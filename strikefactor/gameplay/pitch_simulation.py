@@ -167,6 +167,7 @@ class PitchSimulation:
         self.running = True
         self.game.first_pitch_thrown = True
         self.game.swing_started = 0
+        self.game.batter.end_swing()
         # New pitch started → previous-pitch challenge window closes.
         if hasattr(self.game, 'clear_pending_challenge'):
             self.game.clear_pending_challenge()
@@ -496,7 +497,7 @@ class PitchSimulation:
 
     def _handle_windup_phase(self, current_time):
         """Handle pitcher windup phase."""
-        self.game.batter.leg_kick(current_time, self.starttime + self.windup - 300)
+        self.game.batter.leg_kick(current_time, self.starttime + self.windup)
         self.game.field_renderer.draw_strikezone()
         self.game.field_renderer.draw_field(self.game.scoreKeeper.get_bases())
         self.game.flip_display()
@@ -634,7 +635,18 @@ class PitchSimulation:
         self.swing_timing_signed_ms = self._signed_timing_ms()
         self.swing_timing_diff_ms = abs(self.swing_timing_signed_ms)
 
-        self.game.swing_started = 1 if mousepos[1] > 500 else 2
+        # The batter swings at where the barrel is going, not at the cursor:
+        # `batter.py` picks the cut swing whose barrel meets the ball nearest
+        # there, and lands its contact sprite on `contact_time`.
+        self.game.batter.start_swing(self._barrel_screen_at_contact(), self.contact_time)
+        self.game.swing_started = 1
+
+    def _barrel_screen_at_contact(self):
+        """Where on screen the barrel meets the ball: the ball itself when
+        they meet, otherwise the sweet spot of the swing's contact pose."""
+        point = self.contact.ball_ft if self.contact is not None else self.bat_swing.contact_ft
+        x, y, _ = DEFAULT_CAMERA.project(*point)
+        return x, y
 
     def _signed_timing_ms(self):
         """How far off the swing was, in ms. Negative early, positive late.
@@ -1327,15 +1339,12 @@ class PitchSimulation:
                 self.game._display_pitch_results("SWINGING STRIKE", self.pitchtype, self.speed_mph)
 
     def _draw_batter(self, current_time):
-        """Draw the batter in appropriate stance/swing."""
+        """Draw the batter: the take, or his swing once he has committed."""
+        release = self.starttime + self.windup
         if self.game.swing_started:
-            swing_start_time = getattr(self, 'swing_starttime', current_time)
-            if self.game.swing_started == 1:
-                self.game.batter.swing_start(current_time, swing_start_time)
-            else:
-                self.game.batter.high_swing_start(current_time, swing_start_time)
+            self.game.batter.draw_swing(current_time, release)
         else:
-            self.game.batter.leg_kick(current_time, self.starttime + self.windup - 300)
+            self.game.batter.leg_kick(current_time, release)
 
     def _update_ball_position(self, current_time=None):
         """Update ball position using 3D Statcast trajectory + perspective projection."""
