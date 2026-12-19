@@ -797,7 +797,7 @@ def _flown_swing():
     return _flown_record(**FLOWN["fly"])
 
 
-def test_a_swing_with_a_flight_holds_on_contact_and_names_the_flight_s_end(game):
+def test_a_swing_with_a_flight_holds_on_contact_and_names_where_it_landed(game):
     from strikefactor.ui import review_views
     swing = _flown_swing()
     view = SwingView(game, SimpleNamespace(swing=swing))
@@ -806,16 +806,22 @@ def test_a_swing_with_a_flight_holds_on_contact_and_names_the_flight_s_end(game)
     assert p.duration_ms == pytest.approx(view.renderer.review_duration_ms())
     assert p.hold_at_ms == pytest.approx(contact) and p.ramp_at_ms == pytest.approx(contact)
     assert p.hold_wall_ms == review_views.CONTACT_HOLD_WALL_MS
-    labels = [label for _, label in view.events]
-    assert labels == ["START", "CONTACT", view.renderer.flight_end_label]
+    assert view.events == view.renderer.review_events()
+    assert [label for _, label in view.events] == ["START", "CONTACT", "LANDS"]
     assert view.events[1][0] == pytest.approx(contact)
-    assert "FLIGHT" in view.clock_label
+    assert view.clock_label == SwingView.flight_clock_label
     p.step_event(view.events, 1)
     assert p.time_ms == pytest.approx(contact) and p.paused
 
 
-def test_a_swing_without_a_flight_keeps_its_old_transport(game):
-    view = SwingView(game, SimpleNamespace(swing=make_record()))
-    assert view.playback.hold_at_ms is None and view.playback.ramp_at_ms is None
-    assert [label for _, label in view.events] == ["START", "CLIP END"]
-    assert view.clock_label == SwingView.clock_label
+def test_a_miss_holds_on_its_frame_and_then_finishes_the_swing(game):
+    """No ball to follow, but the bat still carries on to its finish after the
+    frame the miss is read on — held there first, like contact."""
+    rec = make_record(made_contact="swung_and_miss", contact=None)
+    view = SwingView(game, SimpleNamespace(swing=rec))
+    frame = view.renderer.contact_ms()
+    assert view.playback.duration_ms > frame
+    assert view.playback.hold_at_ms == pytest.approx(frame)
+    assert view.playback.ramp_at_ms == pytest.approx(frame)
+    assert [label for _, label in view.events] == ["START", "MISS", "FINISH"]
+    assert view.clock_label == SwingView.finish_clock_label

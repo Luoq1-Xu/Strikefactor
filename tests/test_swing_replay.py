@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pygame
 import pytest
 
-from strikefactor.gameplay import bat_contact, bat_path, spray
+from strikefactor.gameplay import bat_contact, bat_path, park, spray
 from strikefactor.gameplay.swing_record import SwingRecord
 from strikefactor.ui import swing_replay_overlay as sro
 from strikefactor.ui.review_playback import Playback
@@ -759,15 +759,17 @@ def overlay():
 
 
 def _run(overlay, record, ms=4000, step=16):
-    """Play the review for up to `ms`, rendering every frame.
+    """Play the review for up to `ms`, rendering every frame, as far as the
+    clip's frame — contact, or the miss — which is the one the transport holds
+    on and the one these tests are about. What follows it, the ball flying on
+    and the bat finishing, has its own tests below.
 
-    Stops at the end of the clip: playback pauses there and every later frame
-    is the same frozen picture, which used to be a third to a half of the
-    frames these tests rendered.
+    Stops there: playback pauses and every later frame is the same frozen
+    picture, which used to be a third to a half of the frames rendered.
     """
     surface = pygame.Surface(SCREEN)
     overlay.trigger(record=record)
-    playback = Playback(overlay.review_duration_ms(), speed=1 / 12)
+    playback = Playback(overlay.contact_ms(), speed=1 / 12)
     elapsed = 0
     while elapsed < ms:
         playback.update(step)
@@ -871,13 +873,16 @@ def test_the_clip_is_its_own_slice_of_pitch_time(overlay):
     for rec in records:
         overlay.trigger(record=rec)
         start, end = overlay._window_s()
-        assert overlay.review_duration_ms() == pytest.approx((end - start) * 1000)
-        assert overlay.contact_ms() == pytest.approx(overlay.review_duration_ms())
+        assert overlay.contact_ms() == pytest.approx((end - start) * 1000)
+        # Then the bat finishes, in real swing time — no flight on these.
         assert not overlay.has_flight
+        tail = overlay._bat.end_s - (end - rec.swing_launch_s)
+        assert overlay.review_duration_ms() == pytest.approx(
+            overlay.contact_ms() + tail * 1000)
     overlay.trigger(record=records[0])
-    long_ms = overlay.review_duration_ms()
+    long_ms = overlay.contact_ms()
     overlay.trigger(record=records[2])
-    assert long_ms > overlay.review_duration_ms()
+    assert long_ms > overlay.contact_ms()
 
 
 @pytest.mark.parametrize("ms", [-40.0, 0.0, 40.0])
@@ -1600,6 +1605,15 @@ FLOWN = {
     "foul_net": dict(outcome="FOUL", shape="LINER", spray_deg=172.0, ev=78.0, launch=15.0),
     "foul_over": dict(outcome="FOUL", shape="POP_UP", spray_deg=165.0, ev=75.0, launch=60.0),
 }
+# Balls that get to the outfield wall: one off its face, and two over it — one
+# by a distance, one that only just clears it.
+FENCED = {
+    "off_the_wall": dict(shape="FLY", spray_deg=30.0, ev=100.0, launch=24.0),
+    "home_run": dict(outcome="HOME RUN", shape="FLY", spray_deg=5.0, ev=108.0, launch=28.0),
+    "wall_scraper": dict(outcome="HOME RUN", shape="FLY", spray_deg=-40.0, ev=98.0,
+                         launch=26.0),
+}
+EVERY_FLIGHT = {**FLOWN, **FENCED}
 
 
 def _render_at(overlay, time_ms, surface=None):
@@ -1616,11 +1630,50 @@ def test_the_clip_carries_on_past_contact_into_the_flight(overlay):
     assert end == rec.clip_end_s, "the swing's own window still ends at contact"
     assert overlay.has_flight
     assert overlay.contact_ms() == pytest.approx((end - start) * 1000)
-    shown, label = rec.flight.shown(sro._FLIGHT_MAX_S)
-    assert overlay.review_duration_ms() == pytest.approx(overlay.contact_ms() + shown * 1000)
-    assert overlay.flight_end_label == label
-    # A deep fly hangs for longer than the replay follows it.
-    assert shown == pytest.approx(sro._FLIGHT_MAX_S)
+    # A fly hangs far longer than the bat takes to finish, so the clip runs to
+    # its landing — the whole flight, not a cut-off part of it.
+    landing = rec.flight.end_s(rec.replay_contact.ball_ft[2])
+    assert landing == pytest.approx(rec.flight.flight_time_s)
+    assert overlay.review_duration_ms() == pytest.approx(overlay.contact_ms() + landing * 1000)
+    assert overlay.review_events() == [
+        (0.0, "START"), (pytest.approx(overlay.contact_ms()), "CONTACT"),
+        (pytest.approx(overlay.review_duration_ms()), "LANDS")]
+
+
+@pytest.mark.parametrize("name", list(FLOWN) + ["home_run", "wall_scraper"])
+def test_every_ball_is_followed_to_the_ground_and_no_further(overlay, name):
+    """The clip ends with the ball on the grass however it was hit, and once
+    it is there it stays put while anything else finishes."""
+    rec = _flown_record(**EVERY_FLIGHT[name])
+    overlay.trigger(record=rec)
+    landed_ms = overlay.contact_ms() + overlay._flight_end_s * 1000
+    _render_at(overlay, landed_ms)
+    landed = overlay._ball_ft(overlay._now_s())
+    assert landed[2] == pytest.approx(0.0, abs=1e-6)
+    _render_at(overlay, overlay.review_duration_ms())
+    assert overlay._ball_ft(overlay._now_s()) == pytest.approx(landed)
+    for i in range(1, 40):
+        _render_at(overlay, overlay.contact_ms() + overlay._flight_end_s * 1000 * i / 40)
+        assert overlay._ball_ft(overlay._now_s())[2] > 0.0, "nothing touched down sooner"
+    labels = [label for _, label in overlay.review_events()]
+    assert "LANDS" in labels and "WALL" not in labels
+    if rec.flight.stop_label is not None:
+        assert rec.flight.stop_label == "NET"
+        assert labels.index("NET") < labels.index("LANDS")
+
+
+def test_a_grounder_s_clip_waits_for_the_bat_to_finish(overlay):
+    """A ball chopped into the dirt is down a tenth of a second after contact,
+    long before the bat has wrapped round. The clip runs on to the bat at
+    rest, and says so."""
+    rec = _flown_record(shape="GROUNDER", spray_deg=-10.0, ev=80.0, launch=-12.0)
+    overlay.trigger(record=rec)
+    bat_rest_ms = overlay.contact_ms() + (
+        overlay._bat.end_s - (rec.clip_end_s - rec.swing_launch_s)) * 1000
+    assert overlay._flight_end_s < 0.2
+    assert overlay.review_duration_ms() == pytest.approx(bat_rest_ms)
+    labels = [label for _, label in overlay.review_events()]
+    assert labels == ["START", "CONTACT", "LANDS", "FINISH"]
 
 
 def test_a_record_with_no_contact_has_no_flight_whatever_it_carries(overlay):
@@ -1631,7 +1684,286 @@ def test_a_record_with_no_contact_has_no_flight_whatever_it_carries(overlay):
     overlay.trigger(record=whiff)
     assert not overlay.has_flight
     start, end = overlay._window_s()
-    assert overlay.review_duration_ms() == pytest.approx((end - start) * 1000)
+    tail = overlay._bat.end_s - (end - whiff.swing_launch_s)
+    assert overlay.review_duration_ms() == pytest.approx((end - start + tail) * 1000)
+    assert [label for _, label in overlay.review_events()] == ["START", "MISS", "FINISH"]
+
+
+def test_struck_with_no_flight_to_follow_the_ball_is_not_drawn_on(overlay):
+    """A record from before flights were kept: where the ball went is not
+    known, so it is not invented. The bat still finishes."""
+    rec, _ = struck_record(0.0)
+    assert rec.flight is None
+    overlay.trigger(record=rec)
+    assert overlay.has_tail and not overlay.has_flight
+    _render_at(overlay, overlay.contact_ms())
+    assert overlay._ball_ft(overlay._now_s()) is not None
+    _render_at(overlay, overlay.contact_ms() + 50.0)
+    assert overlay._ball_ft(overlay._now_s()) is None
+
+
+# ---- The outfield wall --------------------------------------------------------
+
+def _fence_pixels(overlay, time_ms):
+    """How many pixels of the view the wall accounts for at `time_ms`: the
+    picture against the same picture with the wall left out."""
+    import numpy as np
+    from pygame import surfarray
+    shown = surfarray.array3d(_render_at(overlay, time_ms))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(overlay, "_fence_shade", lambda: 0.0)
+        hidden = surfarray.array3d(_render_at(overlay, time_ms))
+    rect = overlay._view_rect()
+    changed = np.any(shown != hidden, axis=2)
+    return int(changed[rect.left:rect.right, rect.top:rect.bottom].sum())
+
+
+def _drawn_ball(overlay):
+    """The ball as drawn at the current render: its centre in pixels and its
+    drawn radius."""
+    ball = overlay._ball_ft(overlay._now_s())
+    rx, _ = overlay._projected_radius(bat_contact.BALL_RADIUS_FT, ball[1])
+    return overlay._project(ball), max(rx, sro._FLIGHT_BALL_MIN_PX)
+
+
+@pytest.mark.parametrize("name", list(FENCED))
+@pytest.mark.parametrize("view", sro._VIEWS)
+def test_the_wall_is_in_every_view_once_the_ball_is_away(overlay, view, name):
+    """Not at the frame the player studies — from behind the plate the wall
+    is a band across the middle of the zone — and then in the picture by the
+    time the ball gets there, whichever camera is watching."""
+    rec = _flown_record(**FENCED[name])
+    overlay.trigger(record=rec)
+    overlay._view = view
+    assert _fence_pixels(overlay, 0.0) == 0
+    assert _fence_pixels(overlay, overlay.contact_ms()) == 0
+    _render_at(overlay, overlay.contact_ms() + sro._FENCE_FADE_S * 1000)
+    assert overlay._fence_shade() == 1.0
+    meets = overlay.contact_ms() + rec.flight.fence_s() * 1000
+    for time_ms in (meets, overlay.review_duration_ms()):
+        assert _fence_pixels(overlay, time_ms) > 20, f"no wall at {time_ms:.0f} ms"
+
+
+def test_a_swing_with_no_ball_in_flight_has_no_wall(overlay):
+    whiff = make_record(-80.0, made_contact="swung_and_miss", contact=None)
+    struck, _ = struck_record(0.0)
+    for rec in (whiff, struck):
+        overlay.trigger(record=rec)
+        for view in sro._VIEWS:
+            overlay._view = view
+            assert _fence_pixels(overlay, overlay.review_duration_ms()) == 0
+
+
+@pytest.mark.parametrize("name", list(FENCED))
+def test_the_wall_is_laid_out_from_where_the_ball_was_struck(overlay, name):
+    """The park as the field lays it out from the plate, started where the
+    track starts — so the fence the ball meets (`BattedFlight.fence_s`) is
+    the fence drawn. Pole to pole, at `park.wall_distance_ft`, and from the
+    side, where this ball meets it."""
+    rec = _flown_record(**FENCED[name])
+    overlay.trigger(record=rec)
+    ox, oy, _ = overlay._park_origin_ft()
+    assert (ox, oy) == pytest.approx(rec.replay_contact.ball_ft[:2])
+    bearings = []
+    for foot, rim in zip(overlay._fence_base, overlay._fence_top):
+        fx, fy = ox - foot[0], foot[1] - oy
+        bearing = math.atan2(fy, fx)
+        assert math.hypot(fx, fy) == pytest.approx(park.wall_distance_ft(bearing))
+        assert foot[2] == 0.0 and rim[2] == park.FENCE_HEIGHT_FT
+        assert rim[:2] == pytest.approx(foot[:2])
+        bearings.append(bearing)
+    assert bearings[0] <= math.pi / 4 + 1e-9 and bearings[-1] >= 3 * math.pi / 4 - 1e-9
+    px, py = rec.flight.fence_point_ft()
+    assert overlay._fence_bearing == pytest.approx(math.atan2(py, px))
+
+
+@pytest.mark.parametrize("name", ["home_run", "wall_scraper"])
+def test_from_the_side_a_home_run_is_seen_to_clear_the_wall(overlay, name):
+    """At the instant it passes over, the drawn ball — at the size it is drawn
+    at, not its true one — is clear of the wall's rim, and then it comes
+    down beyond it."""
+    rec = _flown_record(**FENCED[name])
+    overlay.trigger(record=rec)
+    overlay._view = sro._VIEW_SIDE
+    _render_at(overlay, overlay.contact_ms() + rec.flight.fence_s() * 1000)
+    (bx, by), r = _drawn_ball(overlay)
+    face = overlay._project(overlay._fence_ft(overlay._fence_bearing))
+    rim = overlay._project(overlay._fence_ft(overlay._fence_bearing, park.FENCE_HEIGHT_FT))
+    assert abs(bx - face[0]) <= r + 1, "it is over the wall"
+    assert by + r < rim[1] - 1, f"drawn through the rim: ball {by:.1f}+{r:.1f}, rim {rim[1]:.1f}"
+    _render_at(overlay, overlay.review_duration_ms())
+    (lx, _), _ = _drawn_ball(overlay)
+    assert (lx - face[0]) * (face[0] - overlay._project(overlay._park_origin_ft())[0]) > 0, (
+        "and it lands beyond it")
+    assert [label for _, label in overlay.review_events()][-1] == "LANDS"
+
+
+def test_a_ball_off_the_wall_ends_against_its_face(overlay):
+    rec = _flown_record(**FENCED["off_the_wall"])
+    overlay.trigger(record=rec)
+    assert [label for _, label in overlay.review_events()] == ["START", "CONTACT", "WALL"]
+    end = overlay.review_duration_ms()
+    assert end == pytest.approx(overlay.contact_ms()
+                                + rec.flight.fence_s() * 1000)
+    overlay._view = sro._VIEW_SIDE
+    _render_at(overlay, end)
+    ball = overlay._ball_ft(overlay._now_s())
+    ox, oy, _ = overlay._park_origin_ft()
+    fx, fy = ox - ball[0], ball[1] - oy
+    assert math.hypot(fx, fy) + bat_contact.BALL_RADIUS_FT == pytest.approx(
+        park.wall_distance_ft(math.atan2(fy, fx)))
+    assert 0.0 < ball[2] < park.FENCE_HEIGHT_FT
+    (bx, by), r = _drawn_ball(overlay)
+    face = overlay._project(overlay._fence_ft(overlay._fence_bearing))
+    rim = overlay._project(overlay._fence_ft(overlay._fence_bearing, park.FENCE_HEIGHT_FT))
+    assert abs(bx - face[0]) <= r, "touching the face"
+    assert by - r > rim[1], "under the rim"
+    for view in sro._VIEWS:
+        overlay._view = view
+        _render_at(overlay, end)
+        assert overlay._drawable(ball), "struck in front of the wall: seen in every view"
+
+
+def test_from_behind_the_plate_a_home_run_drops_out_of_sight(overlay):
+    """The wall is solid from behind the plate: a home run is seen going over
+    it and not coming down — drawn over the wall, its landing beyond would
+    read as a ball that struck it at the foot. From above and from the side
+    the wall hides nothing."""
+    rec = _flown_record(**FENCED["wall_scraper"])
+    overlay.trigger(record=rec)
+    landed = rec.flight.end_s(rec.replay_contact.ball_ft[2])
+    over = rec.flight.fence_s()
+    overlay._view = sro._VIEW_UMPIRE
+    _render_at(overlay, overlay.contact_ms() + over * 1000)
+    assert overlay._drawable(overlay._ball_ft(overlay._now_s())), "seen going over"
+    _render_at(overlay, overlay.contact_ms() + landed * 1000)
+    down = overlay._ball_ft(overlay._now_s())
+    assert not overlay._drawable(down)
+    for view in (sro._VIEW_SIDE, sro._VIEW_OVERHEAD):
+        overlay._view = view
+        assert overlay._drawable(down)
+
+
+@pytest.mark.parametrize("name", ["home_run", "wall_scraper"])
+def test_hidden_home_run_leaves_a_steady_trail_to_the_rim(overlay, name):
+    """Neither the trail nor the camera should chase the unseen landing."""
+    rec = _flown_record(**FENCED[name])
+    overlay.trigger(record=rec)
+    overlay._view = sro._VIEW_UMPIRE
+    end = overlay.review_duration_ms()
+    surface = _render_at(overlay, end)
+    x, y = overlay._project(overlay._fence_ft(overlay._fence_bearing, park.FENCE_HEIGHT_FT))
+    patch = pygame.Rect(int(x) - 8, int(y) - 24, 16, 36)
+    landed = pygame.image.tobytes(surface.subsurface(patch), "RGB")
+    assert any(surface.get_at((px, int(y) - 1)).r > 180
+               for px in range(patch.left, patch.right)), "trail reaches the rim"
+    for ms in range(10, 101, 10):
+        _render_at(overlay, end - ms, surface)
+        assert not overlay._drawable(overlay._ball_ft(overlay._now_s()))
+        assert pygame.image.tobytes(surface.subsurface(patch), "RGB") == landed
+
+
+def test_home_run_is_progressively_covered_by_the_wall(overlay):
+    """The enlarged ball should disappear a row at a time behind the rim."""
+    rec = _flown_record(**FENCED["wall_scraper"])
+    overlay.trigger(record=rec)
+    overlay._view = sro._VIEW_UMPIRE
+    surface = pygame.Surface(SCREEN, pygame.SRCALPHA)
+    heights = []
+    crossing_ms = overlay.contact_ms() + rec.flight.fence_s() * 1000
+    for ms in range(0, 101, 5):
+        _render_at(overlay, crossing_ms + ms)
+        surface.fill((0, 0, 0, 0))
+        overlay._draw_ball(surface, overlay._now_s())
+        bounds = surface.get_bounding_rect()
+        rim = overlay._fence_ft(overlay._fence_bearing, park.FENCE_HEIGHT_FT)
+        assert bounds.bottom <= int(overlay._project(rim)[1])
+        heights.append(bounds.height)
+    assert heights[0] >= 3 and heights[-1] == 0
+    assert all(0 <= a - b <= 1 for a, b in zip(heights, heights[1:]))
+
+
+# ---- The bat finishes ----------------------------------------------------------
+
+@pytest.mark.parametrize("ms", [-40.0, 0.0, 30.0])
+def test_the_drawn_bat_is_the_engine_s_to_the_frame_then_finishes(overlay, ms):
+    """Up to the frame the player studies, every bat drawn is the swing the
+    engine swept; after it, the bat carries on and comes to rest across the
+    back rather than freezing pointed at the mound."""
+    rec, _ = struck_record(ms)
+    overlay.trigger(record=rec)
+    swing = rec.bat_swing()
+    frame_t = rec.clip_end_s - rec.swing_launch_s
+    for i in range(21):
+        t = frame_t * i / 20
+        assert overlay._bat.state_at(t).barrel_ft == swing.state_at(t).barrel_ft
+    _render_at(overlay, overlay.review_duration_ms())
+    rest = overlay._bat.state_at(overlay._swing_t(overlay._now_s()))
+    stopped = swing.state_at(bat_path.TOTAL_DURATION_S)
+    assert math.dist(rest.barrel_ft, stopped.barrel_ft) > 3.0
+    spine_y = getattr(swing, "base", swing).spine_xy[1]
+    assert rest.barrel_ft[1] < spine_y - 1.0, "wrapped round behind the batter"
+
+
+def test_a_missed_pitch_carries_on_into_the_mitt(overlay):
+    rec = make_record(-40.0, made_contact="swung_and_miss", contact=None)
+    overlay.trigger(record=rec)
+    assert overlay.has_tail
+    _render_at(overlay, overlay.contact_ms())
+    at_frame = overlay._ball_ft(overlay._now_s())
+    assert at_frame == pytest.approx(rec.ball_at(rec.clip_end_s))
+    _render_at(overlay, overlay.review_duration_ms())
+    caught = overlay._ball_ft(overlay._now_s())
+    assert caught[1] == pytest.approx(sro._MITT_DEPTH_FT, abs=1e-6)
+    assert caught[2] >= bat_contact.BALL_RADIUS_FT
+
+
+@pytest.mark.parametrize("view", sro._VIEWS)
+@pytest.mark.parametrize("ms", [-60.0, 0.0, 60.0])
+def test_the_finish_stays_in_the_picture_and_the_camera_only_pulls_back(overlay, view, ms):
+    """With no ball to chase, the frame still has to hold the bat as it goes
+    up over the shoulder, and still only ever zooms out to do it."""
+    rec = make_record(ms, made_contact="swung_and_miss", contact=None)
+    overlay.trigger(record=rec)
+    overlay._view = view
+    duration, frame = overlay.review_duration_ms(), overlay.contact_ms()
+    previous = None
+    for i in range(121):
+        _render_at(overlay, frame + (duration - frame) * i / 120)
+        rect = overlay._view_rect()
+        scale = overlay._px_per_ft()[0]
+        if previous is not None:
+            assert scale <= previous * (1 + 1e-9)
+        previous = scale
+        state = overlay._bat.state_at(overlay._swing_t(overlay._now_s()))
+        for point in (state.knob_ft, state.barrel_ft, overlay._ball_ft(overlay._now_s())):
+            px, py = overlay._project(point)
+            assert rect.left - 1 <= px <= rect.right + 1 and rect.top - 1 <= py <= rect.bottom + 1
+
+
+@pytest.mark.parametrize("ms", [-90.0, -60.0, 60.0, 90.0])
+@pytest.mark.parametrize("hand", ["R", "L"])
+def test_a_miss_stays_a_miss_through_the_finish(overlay, ms, hand):
+    """The finish is drawn after the engine stopped looking, so it is the one
+    place the picture could invent a touch the engine never found. It does
+    not: on a real miss the finishing bat never reaches the ball."""
+    rec = make_record(ms, made_contact="swung_and_miss", contact=None, hand=hand)
+    swing = rec.bat_swing()
+    ball_r = bat_contact.BALL_RADIUS_FT
+
+    def gap(state, ball):
+        return min(math.dist(c, ball) - r - ball_r
+                   for c, r in (bat_path.bat_solid_point(state, f / 40) for f in range(41)))
+
+    engine = [gap(swing.state_at(t), rec.ball_at(rec.swing_launch_s + t))
+              for t in (bat_path.TOTAL_DURATION_S * i / 200 for i in range(201))]
+    assert min(engine) > 0.0, "the fixture must be a real miss"
+    overlay.trigger(record=rec)
+    for i in range(201):
+        _render_at(overlay, overlay.contact_ms()
+                   + (overlay.review_duration_ms() - overlay.contact_ms()) * i / 200)
+        now = overlay._now_s()
+        assert gap(overlay._bat.state_at(overlay._swing_t(now)), overlay._ball_ft(now)) > 0.0
 
 
 @pytest.mark.parametrize("view", sro._VIEWS)
@@ -1667,19 +1999,19 @@ def test_after_contact_the_ball_is_the_batted_ball(overlay):
     assert overlay._swing_t(now) > rec.replay_contact.swing_t_s
 
 
-@pytest.mark.parametrize("name", list(FLOWN))
+@pytest.mark.parametrize("name", list(EVERY_FLIGHT))
 @pytest.mark.parametrize("view", sro._VIEWS)
 def test_the_pulled_back_frame_holds_the_ball(overlay, view, name):
     """Every instant of the flight, the ball is inside the view it is drawn
     in — except, from behind the plate, a ball coming back at the lens."""
-    rec = _flown_record(**FLOWN[name])
+    rec = _flown_record(**EVERY_FLIGHT[name])
     overlay.trigger(record=rec)
     overlay._view = view
-    rect = overlay._view_rect()
     duration = overlay.review_duration_ms()
     for i in range(1, 21):
         time_ms = overlay.contact_ms() + (duration - overlay.contact_ms()) * i / 20
         _render_at(overlay, time_ms)
+        rect = overlay._view_rect()
         ball = overlay._ball_ft(overlay._now_s())
         if view == sro._VIEW_UMPIRE and not overlay._framed_by_umpire(ball):
             continue
@@ -1688,14 +2020,14 @@ def test_the_pulled_back_frame_holds_the_ball(overlay, view, name):
             f"{name} at {time_ms:.0f} ms: ball at {(px, py)} outside {rect}")
 
 
-@pytest.mark.parametrize("name", list(FLOWN))
+@pytest.mark.parametrize("name", list(EVERY_FLIGHT))
 @pytest.mark.parametrize("view", sro._VIEWS)
 def test_the_camera_only_ever_pulls_back(overlay, view, name):
     """The frame zooms out with the flight and never back in, and it moves
     continuously. It may pan — the axis with room to spare is centred on what
     it holds, and that follows the ball — but a foot is never drawn bigger
     than it was a moment ago, and a moment later the frame is barely moved."""
-    rec = _flown_record(**FLOWN[name])
+    rec = _flown_record(**EVERY_FLIGHT[name])
     overlay.trigger(record=rec)
     overlay._view = view
     duration = overlay.review_duration_ms()
@@ -1743,10 +2075,10 @@ def test_a_foul_back_over_the_umpire_camera_does_not_blow_up(overlay):
         assert v_hi - v_lo < 400.0
 
 
-@pytest.mark.parametrize("name", list(FLOWN))
+@pytest.mark.parametrize("name", list(EVERY_FLIGHT))
 @pytest.mark.parametrize("view", sro._VIEWS)
 def test_nothing_is_drawn_outside_the_panel_in_flight(overlay, view, name):
-    rec = _flown_record(**FLOWN[name])
+    rec = _flown_record(**EVERY_FLIGHT[name])
     overlay.trigger(record=rec)
     overlay._view = view
     duration = overlay.review_duration_ms()

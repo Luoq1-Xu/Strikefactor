@@ -894,6 +894,195 @@ def translated_swing(base, shift_ft):
     return TranslatedBatSwing(base, shift_ft)
 
 
+# --- The finish (the replay's, not the engine's) ----------------------------
+#
+# The swing above stops `EXTENSION_DURATION_S` after contact, about 66 degrees
+# past the ball with the barrel pointing at the mound. That is as far as
+# `bat_contact` sweeps, and all it needs: a swing that is early meets the ball
+# somewhere in that stretch or not at all. It is not where a swing ends. The
+# replay holds on contact and then follows the ball for seconds, and a bat
+# parked at the mound for all of it is the one thing on screen that reads as
+# wrong.
+#
+# So the replay carries the swing on to a finish, and it is done here rather
+# than by lengthening the extension because the extension is graded: making it
+# longer or faster changes where an early swing meets the ball and how hard.
+# The finish changes nothing the engine saw. Up to its hand-off it *is* the
+# swing, sample for sample, and `bat_contact` never sees past that.
+#
+# From the hand-off every part of the bat eases to a rest pose that is a
+# constant of the body, as the load is: the hands up by the lead shoulder,
+# the bat wrapped over it and lying across the back. The barrel's turn starts
+# at the speed the swing had and slows to rest; every other part follows the
+# turn (`SwingFinish`), so nothing changes speed with a jolt at the hand-off.
+# All of it is stated in the batter's own frame and mirrored by `spin`.
+
+# How far round the bat is at rest, from square (lying straight across the
+# plate), in the swing's own sense: through the mound, past the lead side and
+# on behind the back, so the barrel points back toward the catcher.
+FINISH_BAT_WRAP_DEG = 285.0
+FINISH_BAT_WRAP_RAD = math.radians(FINISH_BAT_WRAP_DEG)
+# The bat's angle above horizontal at rest: barrel down across the back.
+FINISH_BAT_TILT_DEG = -30.0
+FINISH_BAT_TILT_RAD = math.radians(FINISH_BAT_TILT_DEG)
+# How far the barrel lifts on the way, to clear the lead shoulder, and where in
+# the wrap it is highest: as it passes the batter's lead side.
+FINISH_ROLL_DEG = 70.0
+FINISH_ROLL_RAD = math.radians(FINISH_ROLL_DEG)
+FINISH_ROLL_PEAK = 0.65
+# Where the hands come to rest, from the spine: out toward the batter's lead
+# side (away from the plate once the body has turned), a little toward the
+# pitcher, and up by the lead shoulder.
+FINISH_HANDS_OUT_FT = 0.5
+FINISH_HANDS_FORWARD_FT = 0.35
+FINISH_HANDS_HEIGHT_FT = 5.0
+# The longest the bat takes from the hand-off to rest. A swing met on time
+# gets there sooner, in however long its own speed takes to cover the wrap
+# while slowing evenly to a stop — about 0.45 s.
+FINISH_MAX_S = 0.6
+
+
+def _wrap_pi(angle):
+    """`angle` brought into (-pi, pi]."""
+    return math.atan2(math.sin(angle), math.cos(angle))
+
+
+def _hermite(m0, span, x):
+    """From 0 to `span` over x in [0, 1], leaving at slope `m0` and arriving
+    at rest. With `m0 = 3*span` it is the plain ease-out `span*(1-(1-x)^3)`,
+    which is a speed that falls off as the square of the time left."""
+    return (x * x * x - 2.0 * x * x + x) * m0 + (3.0 * x * x - 2.0 * x * x * x) * span
+
+
+class SwingFinish:
+    """A swing carried on from its hand-off to a rest pose, for the replay.
+
+    `state_at(t)` is `swing.state_at(t)` up to `handoff_s`, and the finish
+    after it until `end_s`, where the bat comes to rest and stays. The
+    hand-off is where the replay stops needing the engine's bat: the instant
+    the bat met the ball, or on a miss the instant the ball went by — but
+    never before the contact pose, which every swing passes through on its way.
+
+    **Not a swing, and not for `bat_contact`.** Nothing here may be swept or
+    graded; it is what the replay draws after the ball is gone.
+
+    The barrel's turn leaves the hand-off at the speed the swing had there and
+    eases to rest, taking `FINISH_MAX_S` at most. Every other part of the bat
+    — the hands' place about the spine, their height, the bat's tilt — is
+    eased as a function of *how far the turn has got*, leaving at the rate it
+    had in the swing (`_ease`), so the whole bat moves as one motion.
+    """
+
+    def __init__(self, swing, handoff_s=SWING_DURATION_S):
+        self.swing = swing
+        self.spin = swing.spin
+        self.handoff_s = max(SWING_DURATION_S, handoff_s)
+        base = getattr(swing, "base", swing)
+        dx, dz = getattr(swing, "spatial_shift_ft", (0.0, 0.0))
+        self._spine = (base.spine_xy[0] + dx, base.spine_xy[1])
+        self._square = math.atan2(0.0, -self.spin)
+
+        h, step = self.handoff_s, VELOCITY_STEP_S
+        now = self._channels(swing.state_at(h))
+        rate = [delta / step for delta in self._deltas(
+            now, self._channels(swing.state_at(h - step)))]
+        hand_az, hand_r, hand_z, bat_az, tilt = now
+        self._start = now
+
+        # The turn, in the swing's own sense and from square.
+        turned = _wrap_pi(-self.spin * (bat_az - self._square))
+        self._turn_left = max(0.0, FINISH_BAT_WRAP_RAD - turned)
+        speed = max(0.0, -self.spin * rate[3])
+        if speed * FINISH_MAX_S > 3.0 * self._turn_left > 0.0:
+            self.duration_s = 3.0 * self._turn_left / speed
+        else:
+            self.duration_s = FINISH_MAX_S
+        self._turn_slope = speed * self.duration_s
+        self.end_s = h + self.duration_s
+
+        def per_turn(rate_per_s):
+            """A rate in time as a rate in the turn's progress (0 to 1)."""
+            if speed <= 1e-6:
+                return 0.0
+            return rate_per_s * self._turn_left / speed
+
+        rest_az = math.atan2(FINISH_HANDS_FORWARD_FT,
+                             self.spin * FINISH_HANDS_OUT_FT)
+        self._hands_turn = _wrap_pi(-self.spin * (rest_az - hand_az))
+        self._ease_hands_turn = per_turn(-self.spin * rate[0])
+        self._hand_r = (math.hypot(FINISH_HANDS_OUT_FT, FINISH_HANDS_FORWARD_FT)
+                        - hand_r, per_turn(rate[1]))
+        self._hand_z = (FINISH_HANDS_HEIGHT_FT + dz - hand_z, per_turn(rate[2]))
+        self._tilt = (FINISH_BAT_TILT_RAD - tilt, per_turn(rate[4]))
+        self._roll_power = math.log(0.5) / math.log(FINISH_ROLL_PEAK)
+
+    def _channels(self, state):
+        """`(hand azimuth, hand radius, hand height, bat azimuth, tilt)`:
+        the hands about the spine and the bat's attitude about the hands."""
+        knob, barrel = state.knob_ft, state.barrel_ft
+        sx, sy = self._spine
+        axis = [(barrel[i] - knob[i]) / BAT_LENGTH_FT for i in range(3)]
+        return (math.atan2(knob[1] - sy, knob[0] - sx),
+                math.hypot(knob[0] - sx, knob[1] - sy),
+                knob[2],
+                math.atan2(axis[1], axis[0]),
+                math.asin(max(-1.0, min(1.0, axis[2]))))
+
+    @staticmethod
+    def _deltas(a, b):
+        """`a - b` channel by channel, angles the short way round."""
+        return [_wrap_pi(x - y) if i in (0, 3) else x - y
+                for i, (x, y) in enumerate(zip(a, b))]
+
+    @staticmethod
+    def _ease(span_and_slope, q):
+        """A channel's change by turn progress `q`: from 0 to its span,
+        leaving at the slope it had in the swing.
+
+        A part already heading for its rest faster than a plain ease-out
+        would leave gets there *sooner* instead, on an ease-out of its own
+        that ends partway through the turn — the hands arrive by the shoulder
+        while the bat is still wrapping round them. Eased over the whole turn
+        it would have to overshoot its rest and come back. A part moving away
+        from its rest (the barrel still rising off the ball, say) carries on a
+        little and turns back."""
+        span, slope = span_and_slope
+        if slope * span > 3.0 * span * span:
+            x = min(1.0, q * slope / (3.0 * span))
+            return span * (1.0 - (1.0 - x) ** 3)
+        return _hermite(slope, span, q)
+
+    def state_at(self, t_s):
+        """The bat at `t_s` seconds after the swing was initiated."""
+        if t_s <= self.handoff_s:
+            return self.swing.state_at(t_s)
+        x = min(1.0, (t_s - self.handoff_s) / self.duration_s)
+        turn = _hermite(self._turn_slope, self._turn_left, x)
+        q = turn / self._turn_left if self._turn_left > 1e-9 else x
+        hand_az, hand_r, hand_z, bat_az, tilt = self._start
+
+        hand_az -= self.spin * self._ease(
+            (self._hands_turn, self._ease_hands_turn), q)
+        hand_r += self._ease(self._hand_r, q)
+        hand_z += self._ease(self._hand_z, q)
+        bat_az -= self.spin * turn
+        tilt += (self._ease(self._tilt, q)
+                 + FINISH_ROLL_RAD * math.sin(math.pi * q ** self._roll_power) ** 2)
+
+        sx, sy = self._spine
+        knob = (sx + hand_r * math.cos(hand_az),
+                sy + hand_r * math.sin(hand_az),
+                hand_z)
+        cos_tilt = math.cos(tilt)
+        axis = (cos_tilt * math.cos(bat_az), cos_tilt * math.sin(bat_az),
+                math.sin(tilt))
+        return BatState(
+            knob_ft=knob,
+            barrel_ft=tuple(knob[i] + axis[i] * BAT_LENGTH_FT for i in range(3)),
+            sweet_spot_ft=tuple(knob[i] + axis[i] * HANDS_TO_SWEET_SPOT_FT
+                                for i in range(3)))
+
+
 def swing(aim_ft, handedness):
     """Build the swing a player aiming at `aim_ft` makes.
 

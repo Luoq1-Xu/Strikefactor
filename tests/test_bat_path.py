@@ -510,6 +510,141 @@ def test_the_follow_through_wraps_the_bat_and_does_not_un_swing_it(hand, side):
     assert 30.0 < math.degrees(s.extension_arc_rad) < 90.0
 
 
+# ---- The finish (the replay's) ----------------------------------------------
+#
+# The engine's swing stops 70 ms past contact; the replay carries it on to a
+# rest pose. Up to its hand-off it is the engine's swing exactly, and nothing
+# the engine sweeps ever sees past that.
+
+# Contact, a little and a lot into the extension, its end, and past it (a miss
+# so early the ball reached the plate after the bat had stopped).
+HANDOFFS = (bp.SWING_DURATION_S, bp.SWING_DURATION_S + 0.02,
+            bp.SWING_DURATION_S + 0.05, bp.TOTAL_DURATION_S, 0.3)
+
+
+def _barrel_speed(finish, t, h=1e-4):
+    return math.dist(finish.state_at(t - h).barrel_ft,
+                     finish.state_at(t + h).barrel_ft) / (2 * h)
+
+
+def test_the_engine_s_swing_still_stops_where_it_is_graded():
+    """The finish is not a longer extension: `bat_contact` sweeps `state_at` to
+    `TOTAL_DURATION_S`, and past that the engine's bat is where it was."""
+    s = bp.swing((0.0, 2.5), "R")
+    end = s.state_at(bp.TOTAL_DURATION_S)
+    assert s.state_at(0.5).barrel_ft == end.barrel_ft
+
+
+@pytest.mark.parametrize("hand", HANDS)
+@pytest.mark.parametrize("handoff", HANDOFFS)
+def test_the_finish_is_the_swing_up_to_its_hand_off(hand, handoff):
+    s = bp.swing(_mirror((0.2, 2.8), hand), hand)
+    finish = bp.SwingFinish(s, handoff)
+    for t in [finish.handoff_s * i / 40 for i in range(40)] + [finish.handoff_s]:
+        assert finish.state_at(t).barrel_ft == s.state_at(t).barrel_ft
+        assert finish.state_at(t).knob_ft == s.state_at(t).knob_ft
+
+
+def test_the_hand_off_is_never_before_the_contact_pose():
+    """A late swing met the ball before its barrel arrived. The bat still goes
+    through its contact pose on the way, and the finish leaves from there."""
+    s = bp.swing((0.0, 2.5), "R")
+    assert bp.SwingFinish(s, 0.12).handoff_s == bp.SWING_DURATION_S
+
+
+@pytest.mark.parametrize("hand", HANDS)
+@pytest.mark.parametrize("aim", REACHABLE)
+@pytest.mark.parametrize("handoff", HANDOFFS[:3])
+def test_the_finish_carries_on_at_the_speed_the_swing_had(hand, aim, handoff):
+    """No jolt at the hand-off: the barrel leaves it as fast as it arrived,
+    and only slows from there."""
+    s = bp.swing(_mirror(aim, hand), hand)
+    finish = bp.SwingFinish(s, handoff)
+    h = finish.handoff_s
+    before = math.dist(s.state_at(h - 2e-4).barrel_ft, s.state_at(h).barrel_ft) / 2e-4
+    after = math.dist(finish.state_at(h).barrel_ft,
+                      finish.state_at(h + 2e-4).barrel_ft) / 2e-4
+    assert after == pytest.approx(before, rel=0.05)
+    speeds = [_barrel_speed(finish, h + finish.duration_s * i / 40) for i in range(1, 40)]
+    assert max(speeds) < before * 1.05
+
+
+@pytest.mark.parametrize("hand", HANDS)
+@pytest.mark.parametrize("handoff", HANDOFFS)
+def test_the_finish_comes_to_rest_and_stays(hand, handoff):
+    s = bp.swing(_mirror((0.0, 2.5), hand), hand)
+    finish = bp.SwingFinish(s, handoff)
+    assert finish.end_s == pytest.approx(finish.handoff_s + finish.duration_s)
+    assert 0.25 < finish.duration_s <= bp.FINISH_MAX_S
+    rest = finish.state_at(finish.end_s)
+    for later in (finish.end_s + 0.1, finish.end_s + 5.0):
+        assert finish.state_at(later).barrel_ft == pytest.approx(rest.barrel_ft)
+    assert _barrel_speed(finish, finish.end_s - 0.01) < 5.0, "it eases in, not stops dead"
+
+
+@pytest.mark.parametrize("hand,side", [("R", 1.0), ("L", -1.0)])
+@pytest.mark.parametrize("aim", REACHABLE)
+def test_every_swing_finishes_in_the_same_place(hand, side, aim):
+    """A constant of the body, as the load is: the hands up by the lead
+    shoulder, which once the body has turned is on the batter's own side of
+    the spine, and the bat across the back — barrel behind him, toward the
+    catcher, and lower than the hands."""
+    s = bp.swing(_mirror(aim, hand), hand)
+    rest = bp.SwingFinish(s).state_at(1.0)
+    spine_x, spine_y = s.spine_xy
+    assert rest.knob_ft == pytest.approx(
+        (spine_x + side * bp.FINISH_HANDS_OUT_FT,
+         spine_y + bp.FINISH_HANDS_FORWARD_FT,
+         bp.FINISH_HANDS_HEIGHT_FT))
+    assert rest.barrel_ft[1] < spine_y - 1.0, "behind the batter"
+    assert rest.barrel_ft[2] < rest.knob_ft[2], "barrel down across the back"
+
+
+@pytest.mark.parametrize("hand", HANDS)
+@pytest.mark.parametrize("handoff", HANDOFFS)
+def test_the_finish_turns_one_way_and_clears_the_ground(hand, handoff):
+    """The bat wraps on in the swing's own sense and never turns back, and it
+    goes up over the shoulder rather than through the dirt."""
+    s = bp.swing(_mirror((0.0, 1.6), hand), hand)
+    finish = bp.SwingFinish(s, handoff)
+    spin = 1.0 if hand == "R" else -1.0
+    turned, last = 0.0, None
+    for i in range(201):
+        state = finish.state_at(finish.handoff_s + finish.duration_s * i / 200)
+        axis = [state.barrel_ft[k] - state.knob_ft[k] for k in range(2)]
+        bearing = math.atan2(axis[1], axis[0])
+        if last is not None:
+            step = -spin * math.atan2(math.sin(bearing - last), math.cos(bearing - last))
+            assert step > -1e-9
+            turned += step
+        last = bearing
+        assert min(state.barrel_ft[2], state.knob_ft[2]) > 1.0
+    assert math.degrees(turned) > 120.0
+
+
+def test_a_left_hander_finishes_as_the_mirror_of_a_right_hander():
+    right = bp.SwingFinish(bp.swing((0.3, 2.5), "R"))
+    left = bp.SwingFinish(bp.swing((-0.3, 2.5), "L"))
+    assert left.end_s == pytest.approx(right.end_s)
+    for t in (0.2, 0.3, 0.45, 1.0):
+        r, ell = right.state_at(t), left.state_at(t)
+        assert ell.barrel_ft == pytest.approx(
+            (-r.barrel_ft[0], r.barrel_ft[1], r.barrel_ft[2]), abs=1e-9)
+
+
+def test_an_assisted_swing_finishes_where_it_was_moved_to():
+    """The spatial assist moves the whole swing, and the body with it."""
+    base = bp.swing((0.2, 2.8), "R")
+    moved = bp.translated_swing(base, (0.11, -0.07))
+    a, b = bp.SwingFinish(base), bp.SwingFinish(moved)
+    for t in (0.2, 0.35, 1.0):
+        sa, sb = a.state_at(t), b.state_at(t)
+        assert sb.knob_ft == pytest.approx(
+            (sa.knob_ft[0] + 0.11, sa.knob_ft[1], sa.knob_ft[2] - 0.07), abs=1e-6)
+        assert sb.barrel_ft == pytest.approx(
+            (sa.barrel_ft[0] + 0.11, sa.barrel_ft[1], sa.barrel_ft[2] - 0.07), abs=1e-6)
+
+
 # ---- The bat's own shape ----------------------------------------------------
 
 def test_the_bat_profile_is_a_bat():

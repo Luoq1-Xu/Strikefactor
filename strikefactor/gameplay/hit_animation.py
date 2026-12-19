@@ -619,12 +619,6 @@ GROUNDER_BOUNCE_PROFILE = {
     "sharp":     {"first_peak_px": 11.0, "spacing_px": 40.0},
 }
 GROUNDER_BOUNCE_COR_SQ      = 0.40
-# The scale those peaks were written at: a 16 px fielder for a 6 ft one, so
-# the sharp 11 px first hop is the "roughly chest height" above. The replay
-# reads the hops back in feet through this (`replay_flight`); through
-# `FT_TO_PX_Y`, the field's own vertical projection, the same hop came out at
-# 10 ft and a sharp grounder left the bat like a soft liner.
-GROUNDER_HOP_PX_PER_FT = 16.0 / 6.0
 GROUNDER_BOUNCE_MIN_PEAK_PX = 2.0
 GROUNDER_BOUNCE_MIN_COUNT   = 3
 GROUNDER_BOUNCE_MAX_COUNT   = 8
@@ -2256,36 +2250,35 @@ class HitAnimation:
     def replay_flight(self):
         """This ball's flight as pure data, for the swing replay, or None.
 
-        Everything the replay needs to fly the ball off the bat exactly as
-        this animation flew it — the track, the arc, the pacing and the
-        grounder's hops — plus when the play stopped the ball's travel: the
-        moment a fielder secured it, or the moment it hit the backstop net.
-        None when the ball has no flight path (it was never set up).
+        Everything the replay needs to fly the ball off the bat as this
+        animation flew it — the track, the arc and the pacing, and for a
+        grounder the launch it needs to find its first bounce — plus what the
+        fence made of it (a home run, or a ball off the wall, which the replay
+        stops at the face) and when the backstop net stopped a foul. None when
+        the ball has no flight path (it was never set up).
+
+        Read at setup alone, so it is the same whenever it is asked. A catch is
+        not in it: the replay follows the ball to where it was going.
         """
         if self.flight_path is None:
             return None
-        per_s = 1000.0 * self.time_scale
-        end_s = end_label = None
-        if self._secured_at_ms is not None:
-            end_s = self._secured_at_ms / per_s
-            end_label = (batted_flight.CAUGHT if self._secured_in_flight
-                         else batted_flight.FIELDED)
         net = getattr(self, "_foul_net_stop", None)
-        if net is not None and (end_s is None or net[1] / per_s < end_s):
-            end_s, end_label = net[1] / per_s, batted_flight.NET
-        peaks = getattr(self, "_grounder_peaks", None) if self.shape == "GROUNDER" else None
+        if self.outcome == "HOME RUN":
+            fence = park.OUT_OF_PARK
+        elif getattr(self, "_is_wall_candidate", False):
+            fence = park.OFF_THE_WALL
+        else:
+            fence = None
         return batted_flight.BattedFlight(
             path=self.flight_path,
             launch_deg=self.launch_deg,
             carry_ft=self._carry_ft,
             flight_time_s=self.flight_time_s,
             end_speed_ratio=self._flight_end_speed_ratio,
-            # The hops are stated in pixels of lift, at the figure scale
-            # their profile was written against.
-            hop_peaks_ft=(tuple(p / GROUNDER_HOP_PX_PER_FT for p in peaks)
-                          if peaks else ()),
-            end_s=end_s,
-            end_label=end_label,
+            is_grounder=self.shape == "GROUNDER",
+            exit_velocity_mph=float(self.exit_velocity_mph or 0.0),
+            fence=fence,
+            net_s=(None if net is None else net[1] / (1000.0 * self.time_scale)),
         )
 
     @property

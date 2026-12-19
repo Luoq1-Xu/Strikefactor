@@ -140,8 +140,10 @@ class SwingRecord:
     flight_path: object = None
     # The whole flight that track belongs to, in three dimensions and in real
     # time (`batted_flight.BattedFlight`): the arc, the pacing, a grounder's
-    # hops, and when the play stopped the ball. The replay flies the ball off
-    # the bat on it after the contact frame. None wherever `flight_path` is.
+    # launch, the fence's verdict on it, and the net that stopped a foul in the
+    # air. The replay flies the ball off the bat on it after the contact frame,
+    # to its first touch of the ground or the outfield wall. None wherever
+    # `flight_path` is.
     flight: object = None
     # The exact plate-frame aim already resolved by the gameplay engine.  The
     # record used to recompute it from the raw cursor. Carrying it keeps replay
