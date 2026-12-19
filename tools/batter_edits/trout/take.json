@@ -1,0 +1,6 @@
+{
+ "settings": {"smooth_bat": 5, "measure_width": true},
+ "frames": {
+  "6-40": {"bat": {"layer": "front", "grip": 0.26}}
+ }
+}

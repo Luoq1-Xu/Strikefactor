@@ -90,6 +90,7 @@ import os
 import shlex
 import sys
 import warnings
+from collections import namedtuple
 
 import cv2
 import numpy as np
@@ -174,12 +175,22 @@ def parse_args(argv=None):
     c.add_argument("--sam-model", default="sam2.1_l.pt")
     c.add_argument("--device", default=None)
     c.add_argument("--weights-dir", default=os.path.join(os.path.expanduser("~"), ".cache", "strikefactor-sprites"))
-    c.add_argument("--debug", action="store_true", help="also write debug.png: every frame with its mask and bat")
+    c.add_argument("--edits", default=None, metavar="FILE",
+                   help="the frames' hand edits (see compose)")
+    c.add_argument("--review", action="store_true",
+                   help="also write review/N.jpg: each frame beside its sprite, outlines drawn")
     c.add_argument("--plate-from", action="append", default=[], metavar="DIR",
                    help="another cut of the same camera (same --crop): where he never moves off the scene "
                         "behind him in this clip, use what that one shows")
     c.add_argument("--fresh", action="store_true",
                    help="cut his body out of every frame again (SAM) instead of using OUT/.sam_cache")
+
+    m = sub.add_parser("compose", help="build a cut's sprites again from its analysis (quick), with hand edits",
+                       formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    m.add_argument("out", help="the cut's directory")
+    m.add_argument("--edits", default=None, metavar="FILE", help="the frames' hand edits")
+    m.add_argument("--only", default=None, metavar="N,N,...", help="only these sprites")
+    m.add_argument("--review", action="store_true", help="also write review/N.jpg")
 
     b = sub.add_parser("bank", help="put the cuts together into the game's swing bank",
                        formatter_class=argparse.ArgumentDefaultsHelpFormatter)
@@ -603,7 +614,6 @@ def parse_points(items, flag, n_max, full_shape, cx, cy, size=2):
 
 
 def cut(args):
-    from PIL import Image
     try:
         from ultralytics import YOLO
     except ImportError:
@@ -797,105 +807,49 @@ def cut(args):
         plate[gap] = fill[gap]
         print(f"  {int(gap.sum())} px of the empty scene filled in from {len(others)} other clips")
     print("  empty scene behind him made", flush=True)
-    if args.debug:
-        pv = np.where(plate >= 0, plate, 0).astype(np.uint8)
-        pv[plate[..., 0] < 0] = (255, 0, 255)
-        cv2.imwrite(os.path.join(args.out, "plate.jpg"), cv2.resize(pv, None, fx=0.5, fy=0.5))
 
-    sprites, origins, bats, bats_src, debug = [], [], [], [], []
-    scale = anchor = None
-    for n, r in enumerate(rows):
-        i, frame, body_h, bat = r["i"], r["frame"], r["body_h"], r["bat"]
-        body = unpack(r["body"], (ch, cw))
-        scenery = scenery_pixels(frame, plate, body, r["kp"], body_h)
-        body &= 1 - scenery
-        body = tidy(body, body_h)
-        if not body.any():
-            sys.exit(f"nothing left of him at t={times[i]:.3f}s")
-        if n == 0:
-            # His height and where he stands, from his body alone: the bat
-            # sticks up above his helmet in the stance.
-            ys, xs = np.nonzero(body)
-            scale = args.height / (ys.max() - ys.min() + 1) / float(np.linalg.norm(r["cam"][:2, 0]))
-            feet = ys >= ys.max() - 0.04 * (ys.max() - ys.min())
-            anchor = mp.apply(r["cam"], [[xs[feet].mean(), ys.max() + 1]])[0] * scale
-        mask = body
-        if bat is not None:
-            bm = bat_mask(frame, plate, bat[0], bat[1], bat[2], body_h, body, hud)
-            # A swung bat is a smear, half sky or wall. Nothing on a bat (black
-            # barrel, tan or white handle) or on the hands holding it is bluer
-            # or greener than it is red, so such a pixel in the bat's strip is
-            # made grey: it reads as a blurred bat, not a pale blue streak.
-            frame = frame.copy()
-            on = bm > 0
-            px = frame[on].astype(np.float32)
-            bad = (px[:, 0] > px[:, 2]) | (px[:, 1] > px[:, 2] + 5)
-            grey = px[bad] @ np.array([0.114, 0.587, 0.299], np.float32)
-            px[bad] = grey[:, None]
-            frame[on] = np.clip(px, 0, 255).astype(np.uint8)
-            # `cutout_to_game` shrinks the cut-out by its soft edge, about
-            # 0.004 of his height each side; a thin bat would lose its middle
-            # to that, so it goes in that much fatter.
-            mask = body | cv2.dilate(bm, mp.disk(2 * max(1, int(round(0.004 * body_h))) + 1))
-        pre_ball = mask.copy() if os.environ.get("BATTER_DUMP") else None
-        for bx, by, br in r["balls"]:
-            xy = mp.apply(to_full, [[bx, by]])[0]
-            # A blob on the bat line away from contact is the swung bat
-            # itself (a short smear of it reads as a ball): left alone, or
-            # the bat is cut in two.
-            if bat is not None and not (args.kind == "swing" and i == events["contact"]):
-                u = (bat[1] - bat[0]) / max(np.hypot(*(bat[1] - bat[0])), 1e-6)
-                t = np.clip((xy - bat[0]) @ u, -0.05 * body_h, np.hypot(*(bat[1] - bat[0])))
-                if np.hypot(*(xy - (bat[0] + u * t))) < 1.5 * bat[2] + br / k_small:
-                    continue
-            frame, mask = mp.erase_ball(frame, mask, xy, br / k_small)
-        if pre_ball is not None and str(n + 1) in os.environ["BATTER_DUMP"].split(","):
-            np.savez_compressed(os.path.join(args.out, f".sam_cache/dump_{n + 1}.npz"), pre_ball=pre_ball, mask=mask,
-                                balls=np.array([mp.apply(to_full, [[bx, by]])[0].tolist() + [br / k_small]
-                                                for bx, by, br in r["balls"]]))
-        sprite, origin = mp.cutout_to_game(frame, mask, r["cam"], scale, body_h)
-        sprite = despill_green(sprite)
-        sprites.append(sprite)
-        origins.append(origin)
-        if bat is not None:
-            g = mp.apply(r["cam"], [bat[0], bat[1]]) * scale - anchor
-            bats.append([[round(float(v), 1) for v in g[0]], [round(float(v), 1) for v in g[1]]])
-            # As --bat takes it: fractions of the video frame, hands then tip.
-            bats_src.append(",".join(f"{v:.4f}" for p in bat[:2]
-                                     for v in ((p[0] + cx) / full_shape[1], (p[1] + cy) / full_shape[0])))
-        else:
-            bats.append(None)
-            bats_src.append(None)
-        if args.debug:
-            debug.append(debug_tile(frame, mask, bat, scenery))
-        del r["body"]
-        print(f"  {n + 1}/{len(keys)} t={times[i]:.3f}s {sprite.shape[1]}x{sprite.shape[0]}"
-              f"{'' if bat is not None else ' (no bat)'}", flush=True)
-
-    offsets = [(int(round(ox - anchor[0])), int(round(oy - anchor[1]))) for ox, oy in origins]
-    for n, s in enumerate(sprites):
-        Image.fromarray(s, "RGBA").save(os.path.join(args.out, f"{n + 1}.png"))
+    # 4. What compose needs, kept in OUT/.work: every frame's camera, pose,
+    # ball and bat line, his size and place from the stance, the empty scene.
+    first = rows[0]
+    body = unpack(first["body"], (ch, cw))
+    body &= 1 - scenery_pixels(first["frame"], plate, body, first["kp"], first["body_h"])
+    body = tidy(body, first["body_h"])
+    # His height and where he stands, from his body alone: the bat sticks
+    # up above his helmet in the stance.
+    ys, xs = np.nonzero(body)
+    scale = args.height / (ys.max() - ys.min() + 1) / float(np.linalg.norm(first["cam"][:2, 0]))
+    feet = ys >= ys.max() - 0.04 * (ys.max() - ys.min())
+    anchor = mp.apply(first["cam"], [[xs[feet].mean(), ys.max() + 1]])[0] * scale
     sprite_of = {i: n for n, i in enumerate(keys)}
-    meta = {
+    work = {
         "command": "python -m tools.make_batter_sprites " + " ".join(shlex.quote(a) for a in sys.argv[1:]),
         "video": args.video, "kind": args.kind, "start": args.start, "end": args.end,
-        "crop": [cx, cy, cw, ch], "height": args.height,
+        "crop": [cx, cy, cw, ch], "height": args.height, "scale": float(scale), "anchor": anchor.tolist(),
         "events": {k: sprite_of.get(v, None) for k, v in events.items()},
-        "frames": [{"sprite": n + 1, "source_frame": int(src_idx[i]), "video_time": round(float(times[i]), 4),
-                    "offset": offsets[n], "size": [int(sprites[n].shape[1]), int(sprites[n].shape[0])],
-                    "bat": bats[n], "bat_in_video": bats_src[n]}
-                   for n, i in enumerate(keys)],
         "camera_unsure_at": [round(float(times[i]), 3) for i in weak],
+        "frames": [],
     }
-    missing = [k for k, v in meta["events"].items() if v is None]
+    missing = [k for k, v in work["events"].items() if v is None]
     if missing:
         sys.exit(f"{', '.join(missing)} fell outside the sprites cut; widen --start/--end")
-    with open(os.path.join(args.out, "cut.json"), "w") as f:
-        json.dump(meta, f, indent=1)
-    write_cut_sheet(os.path.join(args.out, "sheet.png"), sprites, meta)
-    if args.debug:
-        write_cut_debug(os.path.join(args.out, "debug.png"), debug)
-    print(f"wrote {len(sprites)} sprites, cut.json and sheet.png to {args.out}")
+    for r in rows:
+        bat = r["bat"]
+        work["frames"].append({
+            "source_frame": int(src_idx[r["i"]]), "video_time": round(float(times[r["i"]]), 4),
+            "body_h": float(r["body_h"]), "cam": r["cam"].tolist(), "kp": r["kp"].tolist(),
+            "balls": [mp.apply(to_full, [[bx, by]])[0].tolist() + [br / k_small] for bx, by, br in r["balls"]],
+            "bat_auto": None if bat is None else [float(v) for v in (*bat[0], *bat[1], bat[2])],
+        })
+    work_dir = os.path.join(args.out, ".work")
+    os.makedirs(work_dir, exist_ok=True)
+    with open(os.path.join(work_dir, "work.json"), "w") as f:
+        json.dump(work, f)
+    known = plate[..., 0] >= 0
+    cv2.imwrite(os.path.join(work_dir, "plate.png"),
+                np.dstack([np.clip(plate, 0, 255).astype(np.uint8), known.astype(np.uint8) * 255]))
+    rows.clear()
+    full.clear()
+    compose(args.out, args.edits, review=args.review)
 
 
 def write_cut_sheet(path, sprites, meta):
@@ -933,43 +887,652 @@ def write_cut_sheet(path, sprites, meta):
     sheet.save(path)
 
 
-def debug_tile(frame, mask, bat, scenery, height=400):
-    """One frame for debug.png: the cut lit, the rest dimmed, what was
-    taken out as scenery in purple and the bat line found in orange."""
+# ------------------------------------------------------------------ the bat, drawn
+#
+# A bat cut out of the video is a smear: fast, it is half sky and wall; still,
+# it is cut a pixel or two wide of its edge, and the stadium shows along it.
+# So the bat is drawn instead, along the line it lies on in the video (knob
+# to end, set by hand where the line found is wrong), shaped and coloured
+# like his: a cream handle, a black barrel, lit from above.
+
+# His bat along its length, knob (0) to end (1): (fraction, diameter as a
+# fraction of the barrel's).
+BAT_PROFILE = np.array([(0.0, 0.72), (0.025, 0.72), (0.05, 0.54), (0.40, 0.58), (0.48, 0.66),
+                        (0.58, 0.84), (0.68, 0.97), (0.74, 1.0), (0.975, 1.0), (1.0, 0.86)])
+BAT_COLOUR_CHANGE = 0.52  # cream handle to black barrel, on the taper
+# Knob to just past his top hand: always drawn behind his hands, which hold it.
+BAT_GRIP = 0.2
+BAT_WIDTH = 0.031  # the barrel, of his height (body_h), unless set
+BAT_KNOB_PAST_HANDS = 0.012  # the knob, past the hands point found, of his height
+BAT_LIGHT = np.array([0.0, -0.9, 0.44]) / np.hypot(0.9, 0.44)  # from above, a little in front
+PAD = 700  # the canvas past the picture, px, for a bat that leaves it
+BAT_TRAIL = 0.3  # of the way back to the last frame's bat, drawn fading behind a moving bat
+
+
+def draw_bat(shape, knob, tip, width, s_range=(0.0, 1.0), origin=(0, 0)):
+    """The bat on a canvas `shape` (h, w), premultiplied RGB + alpha, float32
+    0-255. `knob`, `tip` in px of the canvas (offset by `origin`), `width`
+    its barrel. Only the part from s_range[0] to s_range[1] of its length."""
+    out = np.zeros(tuple(shape[:2]) + (4,), np.float32)
+    knob = np.asarray(knob, float) - origin
+    tip = np.asarray(tip, float) - origin
+    L = float(np.hypot(*(tip - knob)))
+    if L < 2 or width < 1:
+        return out
+    u = (tip - knob) / L
+    n = np.array([-u[1], u[0]])
+    r = 0.5 * width + 2
+    lo, hi = np.minimum(knob, tip) - r, np.maximum(knob, tip) + r
+    x0, y0 = max(0, int(lo[0])), max(0, int(lo[1]))
+    x1, y1 = min(shape[1], int(hi[0]) + 2), min(shape[0], int(hi[1]) + 2)
+    if x1 <= x0 or y1 <= y0:
+        return out
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    dx, dy = xx - knob[0], yy - knob[1]
+    along = dx * u[0] + dy * u[1]
+    across = dx * n[0] + dy * n[1]
+    s = along / L
+    rad = 0.5 * width * np.interp(s, BAT_PROFILE[:, 0], BAT_PROFILE[:, 1])
+    cov = np.clip(rad - np.abs(across) + 0.5, 0, 1)
+    cov *= np.clip(along + 0.5, 0, 1) * np.clip(L - along + 0.5, 0, 1)
+    if s_range[0] > 0:
+        cov *= np.clip((s - s_range[0]) * L + 0.5, 0, 1)
+    if s_range[1] < 1:
+        cov *= np.clip((s_range[1] - s) * L + 0.5, 0, 1)
+    v = np.clip(across / np.maximum(rad, 0.5), -1, 1)
+    z = np.sqrt(1 - v * v)
+    lit = np.clip(v * (n[0] * BAT_LIGHT[0] + n[1] * BAT_LIGHT[1]) + z * BAT_LIGHT[2], 0, 1)
+    barrel = np.array([16, 16, 18], np.float32) + np.array([110, 110, 106], np.float32) * lit[..., None] ** 1.4
+    handle = np.array([128, 106, 84], np.float32) + np.array([135, 140, 132], np.float32) * lit[..., None]
+    mix = np.clip((s - BAT_COLOUR_CHANGE) * L / 1.5 + 0.5, 0, 1)[..., None]
+    col = np.clip(handle * (1 - mix) + barrel * mix, 0, 255)
+    out[y0:y1, x0:x1, :3] = col * cov[..., None]
+    out[y0:y1, x0:x1, 3] = cov * 255
+    return out
+
+
+def over(top, under):
+    """Premultiplied `top` over `under` (float32, alpha 0-255)."""
+    return top + under * (1 - top[..., 3:4] / 255.0)
+
+
+def lerp_bat(a, b, t):
+    """The bat between two poses (knob, tip, width): the knob moves straight,
+    the bat turns and grows about it."""
+    ka, ta, wa = np.asarray(a[0], float), np.asarray(a[1], float), a[2]
+    kb, tb, wb = np.asarray(b[0], float), np.asarray(b[1], float), b[2]
+    da, db = ta - ka, tb - kb
+    ang_a, ang_b = math.atan2(da[1], da[0]), math.atan2(db[1], db[0])
+    dang = (ang_b - ang_a + math.pi) % (2 * math.pi) - math.pi
+    ang = ang_a + t * dang
+    ln = (1 - t) * np.hypot(*da) + t * np.hypot(*db)
+    k = (1 - t) * ka + t * kb
+    return k, k + ln * np.array([math.cos(ang), math.sin(ang)]), (1 - t) * wa + t * wb
+
+
+def bat_with_trail(shape, pose, prev, trail, s_range, origin=(0, 0)):
+    """The bat at `pose`, and fading behind it, where it was coming from:
+    `trail` of the way back to `prev` (the last frame's pose)."""
+    out = np.zeros(tuple(shape[:2]) + (4,), np.float32)
+    if prev is not None and trail > 0:
+        # A bat turned far since the last frame trails only its last 20
+        # degrees: a wide fan reads as a fan, not as speed.
+        da, db = np.asarray(prev[1]) - prev[0], np.asarray(pose[1]) - pose[0]
+        turn = abs((math.atan2(db[1], db[0]) - math.atan2(da[1], da[0]) + math.pi) % (2 * math.pi) - math.pi)
+        trail = min(trail, math.radians(20) / max(turn, 1e-6))
+        move = max(np.hypot(*(np.asarray(pose[1]) - prev[1])), np.hypot(*(np.asarray(pose[0]) - prev[0])))
+        # Only a bat that moved more than twice its width since the last
+        # frame leaves a trail: a slow bat is sharp in the video too.
+        # Steps close enough that the trail reads as a smear, not a fan of bats.
+        steps = int(np.clip(trail * move / max(0.12 * pose[2], 1), 16, 80)) if move > 2 * pose[2] else 0
+        for k in range(steps, 0, -1):  # oldest first
+            p = lerp_bat(prev, pose, 1 - trail * k / steps)
+            layer = draw_bat(shape, *p, s_range=s_range, origin=origin)
+            out = over(layer * (min(0.2, 3.0 / steps) * (1 - k / (steps + 1))), out)
+    return over(draw_bat(shape, *pose, s_range=s_range, origin=origin), out)
+
+
+# ------------------------------------------------------------------ compose
+
+def polygons_mask(shape, polys):
+    m = np.zeros(shape[:2], np.uint8)
+    for p in polys or ():
+        cv2.fillPoly(m, [np.round(np.asarray(p, float)).astype(np.int32)], 1)
+    return m
+
+
+def fill_colours(rgb, known, todo):
+    """`rgb` (float32) with the pixels in `todo` coloured from the `known`
+    pixels near them (normalised blur, wider until every one is reached)."""
+    ys, xs = np.nonzero(todo)
+    if not len(ys):
+        return rgb
+    pad = 40
+    y0, y1 = max(0, ys.min() - pad), min(rgb.shape[0], ys.max() + pad + 1)
+    x0, x1 = max(0, xs.min() - pad), min(rgb.shape[1], xs.max() + pad + 1)
+    reg = rgb[y0:y1, x0:x1]
+    k = known[y0:y1, x0:x1].astype(np.float32)
+    t = todo[y0:y1, x0:x1] > 0
+    res = reg.copy()
+    left = t.copy()
+    sigma = 1.5
+    while left.any() and sigma < 200:
+        w = cv2.GaussianBlur(k, (0, 0), sigma)
+        c = cv2.GaussianBlur(reg * k[..., None], (0, 0), sigma)
+        ok = left & (w > 1e-3)
+        res[ok] = c[ok] / w[ok][:, None]
+        left &= ~ok
+        sigma *= 2
+    out = rgb.copy()
+    out[y0:y1, x0:x1][t] = res[t]
+    return out
+
+
+# Gaps inside him no bigger than these (of his height, squared) are filled:
+# specks of scenery with his colours, gaps in his upper body with shadow.
+HOLE_SPECK = 0.0001
+HOLE_GAP = 0.003
+SHADE = 0.35  # how dark the shadow filling a gap is, of his colours round it
+
+
+def snap_edge(rgb, plate_rgb, m, depth=6):
+    """Pull his outline in to where he really ends: a pixel in the outer
+    `depth` px of the cut-out that is nearer the scene behind it than his
+    colours just inside is scenery (a blurred edge of sky or wall the cut
+    took in), and goes. Only where the scene behind is known."""
+    core = cv2.erode(m, mp.disk(2 * depth + 1))
+    band = m & (1 - core)
+    known = plate_rgb[..., 0] >= 0
+    band &= known.astype(np.uint8)
+    if not band.any() or not core.any():
+        return m
+    inner = fill_colours(rgb, core, band)
+    ys, xs = np.nonzero(band)
+    to_bg = np.abs(rgb[ys, xs] - plate_rgb[ys, xs]).sum(axis=1)
+    to_him = np.abs(rgb[ys, xs] - inner[ys, xs]).sum(axis=1)
+    out = m.copy()
+    drop = to_bg < to_him
+    out[ys[drop], xs[drop]] = 0
+    # Only what is cut off from his core by that: a stray pixel kept in the
+    # band would be a speck.
+    return cv2.morphologyEx(out, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) | core
+
+
+def small_holes(m, max_area):
+    """Enclosed gaps in a mask (not reaching its canvas's edge) no bigger
+    than `max_area` px."""
+    n, lab, st, _ = cv2.connectedComponentsWithStats((1 - m).astype(np.uint8), connectivity=4)
+    H, W = m.shape
+    out = np.zeros_like(m)
+    for j in range(1, n):
+        x, y, w, h, a = st[j]
+        if a <= max_area and x > 0 and y > 0 and x + w < W and y + h < H:
+            out[lab == j] = 1
+    return out
+
+
+def read_frames(video, wanted):
+    """(source frame number, BGR frame) for each wanted frame, in order,
+    decoding the clip once."""
+    wanted = sorted(set(wanted))
+    cap = cv2.VideoCapture(video)
+    i = 0
+    for w in wanted:
+        while i < w:
+            cap.grab()
+            i += 1
+        ok, fr = cap.read()
+        i += 1
+        if not ok:
+            sys.exit(f"{video}: no frame {w}")
+        yield w, fr
+    cap.release()
+
+
+def load_edits(path):
+    """The edits file: {"settings": {...}, "frames": {"N": {...}}}. Per frame
+    (px of the clip's picture):
+      "bat": {"knob": [x, y], "tip": [x, y], "w": barrel px, "layer": "back"
+             | "front", "trail": 0-1, "over": [polygons where he is in front
+             of a front bat], "under": [polygons where a back bat is in front
+             of him]}, or null for no bat;
+      "erase", "add": polygons taken out of / put into his cut-out;
+      "paint": polygons filled with his colours round them; "shade": with
+             shadow;
+      "holes", "gaps": the largest gap filled as a speck / with shadow (px);
+      "snap": false to keep the cut's outline as SAM drew it.
+    Settings: "smooth_bat": frames to average the bat found over (a slow
+    bat, as in the take, wobbles otherwise)."""
+    if not path:
+        return {}, {}
+    with open(path) as f:
+        e = json.load(f)
+    frames = {}
+    # A key "A-B" applies to sprites A to B; a sprite's own key, after it,
+    # adds to that (its "bat" merged into the range's).
+    items = sorted(e.get("frames", {}).items(), key=lambda kv: "-" not in kv[0])
+    for key, v in items:
+        a, _, b = key.partition("-")
+        for n in range(int(a), int(b or a) + 1):
+            f = frames.setdefault(n, {})
+            for k, val in v.items():
+                if k == "bat" and isinstance(val, dict) and isinstance(f.get("bat"), dict):
+                    f["bat"] = {**f["bat"], **val}
+                elif k in ("erase", "add", "paint", "shade") and k in f:
+                    f[k] = f[k] + val
+                else:
+                    f[k] = val
+    return frames, e.get("settings", {})
+
+
+def smooth_found_bats(poses, window):
+    """The bat lines found (not those set by hand) averaged over `window`
+    frames of found lines."""
+    if window <= 1:
+        return poses
+    out = list(poses)
+    found = [n for n, p in enumerate(poses) if p is not None and not p.by_hand]
+    for k, n in enumerate(found):
+        near = [found[j] for j in range(max(0, k - window // 2), min(len(found), k + window // 2 + 1))
+                if abs(found[j] - n) <= window // 2]
+        knob = np.mean([poses[j].line[0] for j in near], axis=0)
+        tip = np.mean([poses[j].line[1] for j in near], axis=0)
+        out[n] = poses[n]._replace(line=(knob, tip, poses[n].line[2]))
+    return out
+
+
+def bat_length(poses, work):
+    """His bat's length in the picture: the longest found that lies well
+    inside it (a bat swung across the picture shows its whole length)."""
+    cx, cy, cw, ch = work["crop"]
+    ls = []
+    for p in poses:
+        if p is None:
+            continue
+        k, t, _ = p.line
+        if 20 < t[0] < cw - 20 and 0.075 * ch < t[1] < ch - 20:
+            ls.append(float(np.hypot(*(t - k))))
+    return float(np.percentile(ls, 90)) if ls else None
+
+
+def whole_bats(poses, work):
+    """A bat found running off the top of the picture, or into the score
+    bar, ends there; it is drawn its whole length."""
+    L = bat_length(poses, work)
+    if L is None:
+        return poses
+    cx, cy, cw, ch = work["crop"]
+    x0, y0, x1, y1 = HUD_BOX
+    out = list(poses)
+    for n, p in enumerate(poses):
+        if p is None or p.by_hand:
+            continue
+        k, t, w = p.line
+        cut_off = t[1] < 20 or t[0] < 20 or t[0] > cw - 20 or (
+            x0 * cw <= t[0] <= x1 * cw and t[1] <= y1 * ch + 12)
+        d = float(np.hypot(*(t - k)))
+        if cut_off and d < L:
+            out[n] = p._replace(line=(k, k + (t - k) * L / max(d, 1e-6), w))
+    return out
+
+
+def fill_bat_gaps(poses, work, edits, longest=8):
+    """A bat not found for a few frames between two that are (it is a blur,
+    or out of the picture) drawn between them: its knob at his hands (the
+    pose model's wrists), turned and lengthened evenly from one to the
+    other. Not in frames whose bat is set to none by hand."""
+    out = list(poses)
+    have = [n for n, p in enumerate(poses) if p is not None]
+    for a, b in zip(have, have[1:]):
+        if b - a < 2 or b - a - 1 > longest or a == 0:
+            continue
+        for n in range(a + 1, b):
+            if n + 1 in edits and edits[n + 1].get("bat", {}) is None:
+                continue
+            f = (n - a) / (b - a)
+            k, t, w = lerp_bat(poses[a].line, poses[b].line, f)
+            kp = np.array(work["frames"][n]["kp"])
+            wr = kp[[L_WRIST, R_WRIST]]
+            ok = wr[:, 2] > 0.3
+            if ok.any():
+                knob = wr[ok, :2].mean(axis=0)
+                t, k = knob + (t - k), knob
+            out[n] = poses[a]._replace(line=(k, t, w), by_hand=False, w_set=True, trail=poses[a].trail)
+    return out
+
+
+def measure_bat_widths(work, poses, window=5):
+    """The barrel's width in the picture, where it isn't set by hand: the
+    run of dark pixels across the barrel near its end, over a few frames
+    (a sharp, dark barrel against a lighter scene, as in the take)."""
+    cx, cy, cw, ch = work["crop"]
+    want = {fw["source_frame"]: n for n, fw in enumerate(work["frames"]) if poses[n] is not None
+            and not poses[n].w_set}
+    widths = {}
+    for src, fr in read_frames(work["video"], want):
+        n = want[src]
+        g = cv2.cvtColor(fr[cy:cy + ch, cx:cx + cw], cv2.COLOR_BGR2GRAY).astype(np.float32)
+        k, t, w0 = poses[n].line
+        L = float(np.hypot(*(t - k)))
+        u = (t - k) / max(L, 1e-6)
+        nn = np.array([-u[1], u[0]])
+        reach = int(1.5 * w0)
+        runs = []
+        for s in np.linspace(0.78, 0.93, 8):
+            p = k + u * s * L
+            pts = np.round(p + np.outer(np.arange(-reach, reach + 1), nn)).astype(int)
+            ok = (pts[:, 0] >= 0) & (pts[:, 0] < g.shape[1]) & (pts[:, 1] >= 0) & (pts[:, 1] < g.shape[0])
+            if not ok.all():
+                continue
+            dark = g[pts[:, 1], pts[:, 0]] < 110
+            if not dark[reach - 3:reach + 4].any():
+                continue
+            i0 = i1 = reach
+            while i0 > 0 and dark[i0 - 1]:
+                i0 -= 1
+            while i1 < 2 * reach and dark[i1 + 1]:
+                i1 += 1
+            if 0 < i0 and i1 < 2 * reach:
+                runs.append(i1 - i0 + 1)
+        if len(runs) >= 4:
+            widths[n] = float(np.clip(np.median(runs), 0.6 * w0, 1.8 * w0))
+    out = list(poses)
+    for n in widths:
+        near = [widths[j] for j in range(n - window // 2, n + window // 2 + 1) if j in widths]
+        out[n] = poses[n]._replace(line=(poses[n].line[0], poses[n].line[1], float(np.median(near))))
+    return out
+
+
+BatPose = namedtuple("BatPose", "line layer trail over under grip w_set by_hand")
+
+
+def bat_pose(fw, edit):
+    """This frame's bat: ((knob, tip, width), layer, trail, over, under) in
+    px of the clip's picture, or None. From the edits file, else from the
+    line found (knob a little past the hands)."""
+    b = edit.get("bat", {})
+    if b is None:
+        return None
+    if "knob" in b:
+        knob, tip = np.array(b["knob"], float), np.array(b["tip"], float)
+    elif fw["bat_auto"] is not None:
+        hx, hy, tx, ty, _ = fw["bat_auto"]
+        h, tip = np.array([hx, hy]), np.array([tx, ty])
+        u = (tip - h) / max(np.hypot(*(tip - h)), 1e-6)
+        knob = h - u * BAT_KNOB_PAST_HANDS * fw["body_h"]
+    else:
+        return None
+    return BatPose((knob, tip, float(b.get("w", BAT_WIDTH * fw["body_h"]))), b.get("layer", "back"),
+                   float(b.get("trail", BAT_TRAIL)), b.get("over"), b.get("under"), float(b.get("grip", BAT_GRIP)),
+                   "w" in b, "knob" in b)
+
+
+def compose(out_dir, edits_path=None, only=None, review=False):
+    """Build a cut's sprites from what `cut` worked out (OUT/.work): his
+    body (SAM, less the scenery behind him, less the ball), changed by hand
+    in the edits file, and the bat drawn. Quick: a frame's edits can be
+    tried out with --only N."""
     from PIL import Image
-    ys, xs = np.nonzero(mask)
-    x0, y0 = (max(0, xs.min() - 60), max(0, ys.min() - 60)) if len(ys) else (0, 0)
-    x1, y1 = (xs.max() + 60, ys.max() + 60) if len(ys) else frame.shape[1::-1]
+    work_dir = os.path.join(out_dir, ".work")
+    with open(os.path.join(work_dir, "work.json")) as f:
+        work = json.load(f)
+    img = cv2.imread(os.path.join(work_dir, "plate.png"), cv2.IMREAD_UNCHANGED)
+    plate = np.where(img[..., 3:] > 0, img[..., :3].astype(np.float32), -1.0)
+    cx, cy, cw, ch = work["crop"]
+    scale, anchor = work["scale"], np.array(work["anchor"])
+    frames = work["frames"]
+    edits, settings = load_edits(edits_path)
+    cache_dir = os.path.join(out_dir, ".sam_cache")
+    with open(os.path.join(cache_dir, "index.json")) as f:
+        cache = json.load(f)
+    meta_path = os.path.join(out_dir, "cut.json")
+    old = None
+    if only:
+        with open(meta_path) as f:
+            old = json.load(f)
+    todo = set(range(1, len(frames) + 1)) if not only else set(only)
+    poses = [bat_pose(fw, edits.get(n + 1, {})) for n, fw in enumerate(frames)]
+    poses = whole_bats(poses, work)
+    if settings.get("fill_gaps", True):
+        poses = fill_bat_gaps(poses, work, edits)
+    poses = smooth_found_bats(poses, settings.get("smooth_bat", 1))
+    if settings.get("measure_width"):
+        poses = measure_bat_widths(work, poses)
+    contact = work["events"].get("contact")
+    if review:
+        os.makedirs(os.path.join(out_dir, "review"), exist_ok=True)
+    entries = {}
+    by_src = {fw["source_frame"]: n for n, fw in enumerate(frames) if n + 1 in todo}
+    for src, frame in read_frames(work["video"], by_src):
+        n = by_src[src]
+        fw, edit = frames[n], edits.get(n + 1, {})
+        frame = frame[cy:cy + ch, cx:cx + cw]
+        body_h = fw["body_h"]
+        cam = np.array(fw["cam"])
+        kp = np.array(fw["kp"])
+        c = cache[str(src)]
+        m = cv2.imread(os.path.join(cache_dir, f"{src}.png"), cv2.IMREAD_GRAYSCALE)
+        body = np.zeros((ch, cw), np.uint8)
+        body[c["at"][1]:c["at"][1] + m.shape[0], c["at"][0]:c["at"][0] + m.shape[1]] = m > 127
+        body &= 1 - scenery_pixels(frame, plate, body, kp, body_h)
+        body = tidy(body, body_h)
+        pose = poses[n]
+        for bx, by, br in fw["balls"]:
+            # A blob on the bat line away from contact is the bat's own
+            # smear, and must not cut his gloves; the ball is never in his
+            # body otherwise except where it passes in front of him.
+            if pose is not None and n != contact:
+                k, t, w = pose.line
+                u = (t - k) / max(np.hypot(*(t - k)), 1e-6)
+                q = k + u * np.clip((np.array([bx, by]) - k) @ u, 0, np.hypot(*(t - k)))
+                if np.hypot(bx - q[0], by - q[1]) < w + br:
+                    continue
+            frame, body = mp.erase_ball(frame, body, (bx, by), br)
+        rgb = frame[..., ::-1].astype(np.float32)
+        if pose is not None and edit.get("strip_bat", True):
+            # The real bat where SAM took it in with him (a smear of it beside
+            # the drawn one): thin pieces of him along the bat, past his grip.
+            (k, t, w), grip_s = pose.line, pose.grip
+            strip = np.zeros_like(body)
+            a = k + (grip_s + 0.1) * (t - k)
+            cv2.line(strip, tuple(int(v) for v in a), tuple(int(v) for v in t + 0.05 * (t - k)), 1,
+                     max(3, int(1.8 * w)))
+            thick = cv2.morphologyEx(body, cv2.MORPH_OPEN, mp.disk(mp.odd(1.5 * w)))
+            body &= 1 - (strip & (1 - thick))
+        body &= 1 - polygons_mask(body.shape, edit.get("erase"))
+        body |= polygons_mask(body.shape, edit.get("add"))
+        if edit.get("snap", True):
+            for _ in range(5):  # a blurred gap can be wider than one pass
+                snapped = snap_edge(rgb, plate[..., ::-1], body)
+                if (snapped == body).all():
+                    break
+                body = snapped
+        paint = polygons_mask(body.shape, edit.get("paint"))
+        shade = polygons_mask(body.shape, edit.get("shade"))
+        # Specks of the scene left inside him are painted over; small gaps
+        # he closes round in his upper body (sky between his arm and his
+        # helmet, his forearm and his shoulder) are filled with shadow: on
+        # the game's black a hole there reads as a flaw, not as daylight.
+        paint |= small_holes(body | paint | shade, edit.get("holes", HOLE_SPECK * body_h * body_h))
+        hips = kp[[L_HIP, R_HIP]]
+        belt = hips[hips[:, 2] > 0.3, 1].mean() if (hips[:, 2] > 0.3).any() else body.shape[0]
+        gaps = small_holes(body | paint | shade, edit.get("gaps", HOLE_GAP * body_h * body_h)) & (1 - paint)
+        gaps[int(belt):] = 0
+        shade |= gaps
+        body |= paint | shade
+        if paint.any() or shade.any():
+            fill = paint | shade
+            # From well inside him: the cut's edge round a gap is half sky.
+            rgb = fill_colours(rgb, cv2.erode(body & (1 - fill), mp.disk(9)), fill)
+            rgb[shade > 0] *= SHADE
+        # The outline's colours from inside him: the soft edge left after
+        # shrinking then carries no sky, grass or wall.
+        core = cv2.erode(body, mp.disk(5))
+        rgb = fill_colours(rgb, core, body & (1 - core))
+        a = cv2.GaussianBlur(body.astype(np.float32), (0, 0), 0.6)
+        # The canvas reaches PAD px past the picture: the bat swung over his
+        # head leaves the top of it, and is drawn whole all the same.
+        P = PAD
+        layers = {"body": np.pad(np.dstack([rgb * a[..., None], a * 255.0]), ((P, P), (P, P), (0, 0)))}
+        shape = layers["body"].shape
+        cam_p = cam @ np.array([[1, 0, -P], [0, 1, -P], [0, 0, 1]], float)
+        bat_entry = None
+        if pose is not None:
+            (k, t, w), layer, trail, over_p, under_p, grip_s = pose[:6]
+            # Sprite 1 is the stance, from earlier in the clip: no trail from it.
+            prev = poses[n - 1].line if n > 1 and poses[n - 1] is not None and n != contact else None
+            grip = bat_with_trail(shape, (k, t, w), prev, trail, (0.0, grip_s), origin=(-P, -P))
+            rest = bat_with_trail(shape, (k, t, w), prev, trail, (grip_s, 1.0), origin=(-P, -P))
+            flip = np.pad(polygons_mask(body.shape, over_p if layer == "front" else under_p),
+                          P).astype(np.float32)[..., None]
+            if layer == "front":
+                front, back = rest * (1 - flip), rest * flip
+            else:
+                front, back = rest * flip, rest * (1 - flip)
+            layers["grip"], layers["back"], layers["front"] = grip, back, front
+            g = mp.apply(cam, [k + grip_s * (t - k), t]) * scale - anchor
+            bat_entry = {"bat": [[round(float(v), 1) for v in g[0]], [round(float(v), 1) for v in g[1]]],
+                         "bat_spec": {"knob": [round(float(v), 1) for v in k], "tip": [round(float(v), 1) for v in t],
+                                      "w": round(float(w), 1), "layer": layer}}
+        sprite, origin, parts = layers_to_game(layers, cam_p, scale, body_h)
+        offset = [int(round(origin[0] - anchor[0])), int(round(origin[1] - anchor[1]))]
+        Image.fromarray(sprite, "RGBA").save(os.path.join(out_dir, f"{n + 1}.png"))
+        e = {"sprite": n + 1, "source_frame": src, "video_time": fw["video_time"], "offset": offset,
+             "size": [int(sprite.shape[1]), int(sprite.shape[0])], "bat": None, "bat_spec": None}
+        if bat_entry:
+            e.update(bat_entry)
+        if n == contact and pose is not None:
+            e["contact_layers"] = contact_layers(out_dir, parts, origin, anchor, pose, cam, scale)
+        entries[n] = e
+        if review:
+            write_review_tile(os.path.join(out_dir, "review", f"{n + 1}.jpg"),
+                              np.pad(frame, ((P, P), (P, P), (0, 0))), np.pad(body, P), layers, sprite)
+        print(f"  {n + 1}/{len(frames)} {sprite.shape[1]}x{sprite.shape[0]}"
+              f"{'' if pose is not None else ' (no bat)'}", flush=True)
+
+    meta = {k: work[k] for k in ("command", "video", "kind", "start", "end", "crop", "height", "events",
+                                 "camera_unsure_at")}
+    meta["edits"] = edits_path
+    meta["frames"] = [entries.get(n, old["frames"][n] if old else None) for n in range(len(frames))]
+    with open(meta_path, "w") as f:
+        json.dump(meta, f, indent=1)
+    sprites = [np.array(Image.open(os.path.join(out_dir, f"{n + 1}.png"))) for n in range(len(frames))]
+    write_cut_sheet(os.path.join(out_dir, "sheet.png"), sprites, meta)
+    print(f"wrote {len(todo)} sprites, cut.json and sheet.png to {out_dir}")
+
+
+def to_game(prem, t, size, scale):
+    warped = cv2.warpAffine(prem, t[:2], size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    gw, gh = max(1, round(warped.shape[1] * scale)), max(1, round(warped.shape[0] * scale))
+    return cv2.resize(warped, (gw, gh), interpolation=cv2.INTER_AREA)
+
+
+def layers_to_game(layers, cam, scale, body_h):
+    """Warp the layers (premultiplied, in px of the clip's picture) into
+    first-frame coordinates and shrink them to game size, give his body a
+    crisp outline, and put the bat behind and in front of him. Returns the
+    RGBA sprite (tight-cropped), its top-left in game px, and the layers at
+    game size on the sprite's canvas (for the contact frame's split)."""
+    alpha = sum(l[..., 3] for l in layers.values())
+    ys, xs = np.nonzero(alpha > 0)
+    pad = int(0.03 * body_h) + 8
+    H, W = alpha.shape
+    px0, py0 = max(0, xs.min() - pad), max(0, ys.min() - pad)
+    px1, py1 = min(W, xs.max() + pad + 1), min(H, ys.max() + pad + 1)
+    corners = np.array([[px0, py0], [px1, py0], [px0, py1], [px1, py1]], np.float64)
+    wc = mp.apply(cam, corners)
+    wx0, wy0 = np.floor(wc.min(0)).astype(int)
+    wx1, wy1 = np.ceil(wc.max(0)).astype(int)
+    t = np.array([[1, 0, -wx0], [0, 1, -wy0], [0, 0, 1]], np.float64) @ cam @ \
+        np.array([[1, 0, px0], [0, 1, py0], [0, 0, 1]], np.float64)
+    size = (int(wx1 - wx0), int(wy1 - wy0))
+    small = {k: to_game(np.ascontiguousarray(v[py0:py1, px0:px1]), t, size, scale) for k, v in layers.items()}
+    b = small["body"]
+    a = np.clip(b[..., 3] / 255.0, 0, 1)
+    rgb = b[..., :3] / np.maximum(a[..., None], 1e-6)
+    # A crisp outline with about a pixel of anti-aliasing.
+    a = np.clip((a - 0.2) / 0.6, 0, 1)
+    a[a < 0.06] = 0
+    solid = (a > 0.3).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(solid, connectivity=8)
+    if n > 1:  # specks at game size
+        big = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+        for j in range(1, n):
+            if j != big and st[j, cv2.CC_STAT_AREA] < 8:
+                a[lab == j] = 0
+    a[cv2.dilate((a > 0.3).astype(np.uint8), np.ones((3, 3), np.uint8)) == 0] = 0
+    rgb[..., 1] = np.minimum(rgb[..., 1], np.maximum(rgb[..., 0], rgb[..., 2]))  # no green fringe
+    body = np.dstack([rgb * a[..., None], a * 255.0])
+    out = body
+    if "grip" in small:
+        out = over(small["front"], over(out, over(small["back"], small["grip"])))
+    a = np.clip(out[..., 3] / 255.0, 0, 1)
+    sprite = np.dstack([np.clip(out[..., :3] / np.maximum(a[..., None], 1e-6), 0, 255), a * 255]).astype(np.uint8)
+    ys, xs = np.nonzero(sprite[..., 3])
+    x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+    parts = {"body": body, **{k: v for k, v in small.items() if k != "body"}}
+    parts = {k: v[y0:y1, x0:x1] for k, v in parts.items()}
+    return sprite[y0:y1, x0:x1].copy(), (wx0 * scale + x0, wy0 * scale + y0), parts
+
+
+def contact_layers(out_dir, parts, origin, anchor, pose, cam, scale):
+    """The contact frame in two layers for the game, which turns and
+    stretches the bat a little about his hands to meet the ball: him with
+    the bat's grip (behind his hands), and the rest of the bat drawn lying
+    flat, pointing right, from the grip on."""
+    from PIL import Image
+    (k, t, w), grip_s = pose.line, pose.grip
+    out = over(parts["body"], parts["grip"])
+    a = np.clip(out[..., 3] / 255.0, 0, 1)
+    him = np.dstack([np.clip(out[..., :3] / np.maximum(a[..., None], 1e-6), 0, 255), a * 255]).astype(np.uint8)
+    Image.fromarray(him, "RGBA").save(os.path.join(out_dir, "contact_body.png"))
+    # The game turns and stretches the bat about his hands (where his
+    # fists close round it, just past the knob), as the swing turns it;
+    # the picture of it starts at the grip, past his top hand.
+    hands_s = min(grip_s, 0.06)
+    g = mp.apply(cam, [k, k + hands_s * (t - k), t]) * scale
+    kg = scale * float(np.linalg.norm(cam[:2, 0]))
+    length = float(np.hypot(*(g[2] - g[1])))
+    full = float(np.hypot(*(g[2] - g[0])))
+    wg = w * kg
+    half = int(math.ceil(0.5 * wg)) + 3
+    pad = 3
+    canvas = (2 * half + 1, int(math.ceil(length)) + pad + 3)
+    flat = draw_bat(canvas, (pad - hands_s * full, half), (pad + length, half), wg, s_range=(grip_s, 1.0))
+    fa = np.clip(flat[..., 3] / 255.0, 0, 1)
+    flat = np.dstack([np.clip(flat[..., :3] / np.maximum(fa[..., None], 1e-6), 0, 255), fa * 255]).astype(np.uint8)
+    Image.fromarray(flat, "RGBA").save(os.path.join(out_dir, "contact_bat.png"))
+    hands = (g[1] - anchor).tolist()
+    angle = math.degrees(math.atan2(g[2][1] - g[1][1], g[2][0] - g[1][0]))
+    return {"body": {"file": "contact_body.png",
+                     "offset": [int(round(origin[0] - anchor[0])), int(round(origin[1] - anchor[1]))]},
+            "bat": {"file": "contact_bat.png", "pivot": [pad, half], "hands": [round(v, 1) for v in hands],
+                    "length": round(length, 1), "angle_deg": round(angle, 2)}}
+
+
+def write_review_tile(path, frame, body, layers, sprite, height=560):
+    """For checking a frame by eye: the picture with his outline (magenta)
+    and the drawn bat's outline (cyan), beside the sprite on black at the
+    same size."""
+    alpha = sum(l[..., 3] for l in layers.values())
+    ys, xs = np.nonzero(alpha > 0)
+    x0, y0 = max(0, xs.min() - 30), max(0, ys.min() - 30)
+    x1, y1 = min(frame.shape[1], xs.max() + 31), min(frame.shape[0], ys.max() + 31)
     v = frame[y0:y1, x0:x1].copy()
-    m, sc = mask[y0:y1, x0:x1], scenery[y0:y1, x0:x1]
-    v[m == 0] = (0.35 * v[m == 0]).astype(np.uint8)
-    v[sc > 0] = (0.5 * v[sc > 0] + [100, 0, 110]).astype(np.uint8)
+    edge = cv2.morphologyEx(body[y0:y1, x0:x1], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    v[edge > 0] = (255, 0, 255)
+    if "front" in layers:
+        bat = ((layers["front"][..., 3] + layers["back"][..., 3] + layers["grip"][..., 3])[y0:y1, x0:x1]
+               > 128).astype(np.uint8)
+        bedge = cv2.morphologyEx(bat, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+        v[bedge > 0] = (255, 255, 0)
     k = height / v.shape[0]
-    t = cv2.resize(cv2.cvtColor(v, cv2.COLOR_BGR2RGB), (int(v.shape[1] * k), height), interpolation=cv2.INTER_AREA)
-    if bat is not None:
-        a, b = (bat[0] - (x0, y0)) * k, (bat[1] - (x0, y0)) * k
-        cv2.line(t, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), (255, 160, 0), 1, cv2.LINE_AA)
-    return Image.fromarray(t)
-
-
-def write_cut_debug(path, tiles):
-    """debug.png, and each frame's tile on its own in debug/N.jpg (to set
-    beside sprite N when checking it)."""
-    from PIL import Image
-    folder = os.path.join(os.path.dirname(path), "debug")
-    os.makedirs(folder, exist_ok=True)
-    for n, t in enumerate(tiles):
-        t.save(os.path.join(folder, f"{n + 1}.jpg"), quality=90)
-    cols = 8
-    h = tiles[0].height
-    W = max(sum(t.width for t in tiles[k:k + cols]) for k in range(0, len(tiles), cols))
-    sheet = Image.new("RGB", (W, h * ((len(tiles) + cols - 1) // cols)))
-    for k in range(0, len(tiles), cols):
-        x = 0
-        for t in tiles[k:k + cols]:
-            sheet.paste(t, (x, h * (k // cols)))
-            x += t.width
-    sheet.save(path)
+    v = cv2.resize(v, (int(v.shape[1] * k), height), interpolation=cv2.INTER_AREA)
+    s = sprite.astype(np.float32)
+    s = (s[..., 2::-1] * (s[..., 3:] / 255.0)).astype(np.uint8)
+    ks = height / s.shape[0]
+    s = cv2.resize(s, (int(s.shape[1] * ks), height), interpolation=cv2.INTER_LINEAR)
+    cv2.imwrite(path, np.hstack([v, np.full((height, 4, 3), 90, np.uint8), s]), [cv2.IMWRITE_JPEG_QUALITY, 92])
 
 
 # ------------------------------------------------------------------ bank
@@ -985,44 +1548,6 @@ def load_cut(path):
 def sweet_spot(bat):
     (hx, hy), (tx, ty) = bat
     return [round(hx + SWEET_SPOT_FRACTION * (tx - hx), 1), round(hy + SWEET_SPOT_FRACTION * (ty - hy), 1)]
-
-
-def split_bat(img, offset, bat, stance_px):
-    """The contact sprite `img` (PIL RGBA, top-left at `offset` from his
-    feet) in two layers: him, and the bat (`bat`: hands and tip, from his
-    feet) out past his hands, lifted off along the strip it lies in. Returns
-    (him, his offset, the bat turned to lie flat pointing right, its length
-    from his hands in px, its angle on screen in degrees, clockwise from
-    pointing right)."""
-    from PIL import Image, ImageDraw
-    (hx, hy), (tx, ty) = bat
-    pad = int(0.6 * stance_px)
-    ox, oy = offset
-    canvas = Image.new("RGBA", (img.width + 2 * pad, img.height + 2 * pad), (0, 0, 0, 0))
-    canvas.paste(img, (pad, pad))
-    h = np.array([hx - ox + pad, hy - oy + pad], float)
-    t = np.array([tx - ox + pad, ty - oy + pad], float)
-    length = float(np.hypot(*(t - h)))
-    u = (t - h) / max(length, 1e-6)
-    a, b = h + u * 0.05 * stance_px, t + u * 0.03 * stance_px
-    half = max(3, int(0.0225 * stance_px))
-    band = Image.new("L", canvas.size, 0)
-    ImageDraw.Draw(band).line([tuple(a), tuple(b)], fill=255, width=2 * half + 1)
-    band = np.array(band).astype(np.uint16)
-    arr = np.array(canvas)
-    lifted, rest = arr.copy(), arr.copy()
-    lifted[..., 3] = (arr[..., 3] * band // 255).astype(np.uint8)
-    rest[..., 3] = (arr[..., 3] * (255 - band) // 255).astype(np.uint8)
-    him = Image.fromarray(rest, "RGBA")
-    x0, y0, x1, y1 = him.getbbox()
-    him = him.crop((x0, y0, x1, y1))
-    angle = math.degrees(math.atan2(u[1], u[0]))
-    # PIL turns anticlockwise on screen for a positive angle.
-    flat = Image.fromarray(lifted, "RGBA").rotate(angle, resample=Image.BICUBIC, center=tuple(h))
-    reach = int(math.ceil(length + 0.04 * stance_px))
-    flat = flat.crop((int(h[0]) - BAT_PIVOT_PAD, int(h[1]) - half - 2,
-                      int(h[0]) + reach, int(h[1]) + half + 3))
-    return him, [ox - pad + x0, oy - pad + y0], flat, round(length, 1), round(angle, 2)
 
 
 def bank(args):
@@ -1087,14 +1612,13 @@ def bank(args):
                 e = frame_entry(donor, n, name, len(frames) + 1, dtc)
                 if e["t_ms"] > last_t:
                     frames.append(e)
-        contact_frame = frames[contact - first]
-        img = Image.open(os.path.join(args.out, contact_frame["file"])).convert("RGBA")
-        him, him_offset, flat, length, angle = split_bat(img, contact_frame["offset"], bat, take["height"])
-        him.save(os.path.join(args.out, f"{name}_contact_body.png"))
-        flat.save(os.path.join(args.out, f"{name}_contact_bat.png"))
-        layers = {"body": {"file": f"{name}_contact_body.png", "offset": him_offset},
-                  "bat": {"file": f"{name}_contact_bat.png", "pivot": [BAT_PIVOT_PAD, flat.height // 2],
-                          "hands": bat[0], "length": length, "angle_deg": angle}}
+        cl = m["frames"][contact].get("contact_layers")
+        if cl is None:
+            sys.exit(f"{name}: the contact frame has no bat layers; compose it again with its bat")
+        Image.open(os.path.join(m["dir"], cl["body"]["file"])).save(os.path.join(args.out, f"{name}_contact_body.png"))
+        Image.open(os.path.join(m["dir"], cl["bat"]["file"])).save(os.path.join(args.out, f"{name}_contact_bat.png"))
+        layers = {"body": {"file": f"{name}_contact_body.png", "offset": cl["body"]["offset"]},
+                  "bat": dict(cl["bat"], file=f"{name}_contact_bat.png")}
         out["swings"].append({
             "name": name,
             "frames": frames,
@@ -1194,6 +1718,8 @@ def main(argv=None):
     args = parse_args(argv)
     if args.cmd == "cut":
         cut(args)
+    elif args.cmd == "compose":
+        compose(args.out, args.edits, [int(v) for v in args.only.split(",")] if args.only else None, args.review)
     else:
         bank(args)
 
