@@ -99,6 +99,7 @@ Each pitcher except Misiorowski has a pre-trained Q-learning AI model (his start
 |-----|--------|
 | **W** | Contact Swing |
 | **E** | Power Swing |
+| **S** | Preview a check swing during flight (Sandbox only, scored as a take) |
 | **Q** | Trigger Pitch (Sandbox mode) |
 | **SPACE** | Quick Pitch |
 | **H** | Toggle UI |

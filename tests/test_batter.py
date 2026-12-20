@@ -256,3 +256,107 @@ def test_the_swing_is_chosen_from_where_the_barrel_meets_the_ball():
     sim.contact = SimpleNamespace(ball_ft=(0.1, 0.8, 3.1))
     x, y, _ = DEFAULT_CAMERA.project(0.1, 0.8, 3.1)
     assert sim._barrel_screen_at_contact() == (x, y)
+
+
+def test_take_waits_for_the_swing_decision_then_finishes_between_pitches(bank, monkeypatch):
+    b = _batter(bank)
+    release = 10_000
+    decision = release + 350
+    b.leg_kick(decision - 1, release, decision_ms=decision)
+    assert _drawn(b)[0] is bank.take.at(0).image
+    monkeypatch.setattr(pygame.time, "get_ticks", lambda: decision + 100)
+    b.draw_stance()
+    assert _drawn(b)[0] is bank.take.at(100).image
+    monkeypatch.setattr(pygame.time, "get_ticks", lambda: decision + 201)
+    b.draw_stance()
+    assert _drawn(b)[0] is bank.stance.image
+
+    b.leg_kick(decision, release, decision_ms=decision)
+    b.end_swing()  # a quick pitch interrupts the recovery
+    assert b.take_origin_ms is None
+
+
+def test_late_swing_stays_loaded_until_launch(bank):
+    b = _batter(bank)
+    b.start_swing((b.feet[0] + 124, b.feet[1] - 300), 10_550)
+    b.draw_swing(10_480, 10_000)
+    assert _drawn(b)[0] is bank.take.at(0).image
+
+
+@pytest.fixture(scope="module")
+def trout():
+    return SwingBank(get_path(BANK_DIR))
+
+
+@pytest.mark.parametrize("hand", ["R", "L"])
+def test_stance_gaps_show_the_background_on_both_sides(trout, hand):
+    screen = pygame.Surface((1280, 720), pygame.SRCALPHA)
+    b = Batter(screen, bank=trout)
+    b.set_handedness(hand)
+    b.draw_stance()
+
+    def alpha(x, y):
+        # Sample the filmed pose in pixels relative to the player's feet.
+        dx = x if hand == "R" else -x - 1
+        return screen.get_at((b.feet[0] + dx, b.feet[1] + y)).a
+
+    # Behind helmet, below chin, between visor and glove.
+    for point in [(8, -394), (41, -360), (66, -396)]:
+        assert alpha(*point) == 0
+    # Bat handle, helmet and forearm.
+    for point in [(15, -437), (25, -396), (30, -410)]:
+        assert alpha(*point) == 255
+
+
+def test_take_clears_background_without_losing_the_gloves(trout):
+    trout.mirror(False)
+
+    def alpha(number, x, y):
+        frame = trout.take.frames[number - 1]
+        return frame.image.get_at((x - frame.offset[0], y - frame.offset[1])).a
+
+    for sample in [(32, 0, -382), (60, 7, -369), (76, 87, -299), (106, 43, -340),
+                   (121, -8, -365), (390, 65, -298), (405, 43, -337), (423, 59, -363)]:
+        assert alpha(*sample) == 0, sample
+    assert alpha(121, 14, -355) == 255
+    assert alpha(390, 69, -323) == 255
+    assert pygame.image.tobytes(trout.stance.image, "RGBA") == pygame.image.tobytes(
+        trout.take.frames[-1].image, "RGBA")
+
+
+def test_checked_take_is_a_sandbox_preview_and_does_not_commit_a_swing(trout):
+    b = _batter(trout)
+    sim = PitchSimulation.__new__(PitchSimulation)
+    sim.game = SimpleNamespace(batter=b, game_mode="sandbox", swing_started=0)
+    sim.arrival_time = 10_400
+    sim._handle_swing_input(SimpleNamespace(key=pygame.K_s), 10_200)
+    b.leg_kick(sim.arrival_time, 10_000)
+    assert _drawn(b)[0] is trout.check.at(0).image
+    assert sim.game.swing_started == 0 and b.swing is None
+    b.start_swing((595, 430), sim.arrival_time)
+    assert b.check_ms is None
+    b.draw_swing(sim.arrival_time, 10_000)
+    assert _contact_drawn(b, trout, b.swing.name)
+
+
+@pytest.mark.parametrize("hand", ["R", "L"])
+def test_shipped_contact_layers_stay_attached_and_reach_the_ball(trout, hand):
+    screen = pygame.Surface((1280, 720), pygame.SRCALPHA)
+    b = Batter(screen, bank=trout)
+    b.set_handedness(hand)
+    seen = set()
+    # The six filmed poses and difficult spots at both edges of the zone.
+    for x, y in [(584, 397), (596, 430), (582, 442), (621, 523), (629, 508), (667, 539),
+                 (565, 500), (565, 560), (695, 410), (695, 445), (695, 560)]:
+        point = (x if hand == "R" else int(2 * PLATE_CENTRE_X - x), y)
+        swing = b.start_swing(point, 10_400, hit=True)
+        seen.add(swing.name)
+        screen.fill((0, 0, 0, 0))
+        b.draw_swing(10_400, 10_000)
+        # The barrel must reach the ball and connect to the same silhouette
+        # as the player, even when the visible shaft starts past the pivot.
+        mask = pygame.mask.from_surface(screen, 55).connected_component()
+        box = pygame.Rect(0, 0, 15, 15)
+        box.center = point
+        assert mask.overlap(pygame.mask.Mask(box.size, fill=True), box.topleft)
+    assert seen == {s.name for s in trout.swings}

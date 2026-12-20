@@ -35,6 +35,7 @@ from strikefactor.config import ABS_BALL_RADIUS, ABS_ZONE, CHALLENGE_WINDOW_MS, 
 # into loading it twice.
 _umpire_model = None
 _umpire_model_lock = threading.Lock()
+SWING_CUTOFF_MS = 100  # before plate arrival
 
 
 def get_umpire_model():
@@ -533,7 +534,7 @@ class PitchSimulation:
                 setattr(self, command_keys[event.key], event.type == pygame.KEYDOWN)
                 continue
             if event.type == pygame.KEYDOWN:
-                if current_time < self.arrival_time - 100:
+                if current_time < self.arrival_time - SWING_CUTOFF_MS:
                     self._handle_swing_input(event, current_time)
 
         self._draw_batter(current_time)
@@ -551,6 +552,9 @@ class PitchSimulation:
 
     def _handle_swing_input(self, event, current_time):
         """Handle swing input from player."""
+        if event.key == pygame.K_s and self.game.game_mode == 'sandbox':
+            self.game.batter.preview_check(self.arrival_time)
+            return
         # Only the first contact/power keypress of a pitch registers a swing.
         # Later keypresses (the flight phase keeps draining events until
         # contact) must be ignored, otherwise they re-stamp swing_starttime /
@@ -638,7 +642,8 @@ class PitchSimulation:
         # The batter swings at where the barrel is going, not at the cursor:
         # `batter.py` picks the cut swing whose barrel meets the ball nearest
         # there, and lands its contact sprite on `contact_time`.
-        self.game.batter.start_swing(self._barrel_screen_at_contact(), self.contact_time)
+        self.game.batter.start_swing(self._barrel_screen_at_contact(), self.contact_time,
+                                     hit=self.contact is not None)
         self.game.swing_started = 1
 
     def _barrel_screen_at_contact(self):
@@ -701,10 +706,14 @@ class PitchSimulation:
 
     def _handle_contact_phase(self, current_time):
         """Handle contact evaluation phase."""
-        self._draw_batter(current_time)
+        # A slow display frame can skip the entire contact pose before
+        # the cut to fielding. Show it on the first resolved frame, with
+        # the marker at impact rather than the previous flight sample.
+        self._draw_batter(current_time if self.pitch_results_done else self.contact_time)
         self.game.field_renderer.draw_strikezone()
         self.game.field_renderer.draw_field(self.game.scoreKeeper.get_bases())
-        pygame.gfxdraw.aacircle(self.game.screen, int(self.game.ball[0]), int(self.game.ball[1]),
+        x, y = self._barrel_screen_at_contact() if self.contact else self.game.ball[:2]
+        pygame.gfxdraw.aacircle(self.game.screen, round(x), round(y),
                                self.game.fourseamballsize, (255,255,255))
         self.game.flip_display()
 
@@ -1344,7 +1353,8 @@ class PitchSimulation:
         if self.game.swing_started:
             self.game.batter.draw_swing(current_time, release)
         else:
-            self.game.batter.leg_kick(current_time, release)
+            self.game.batter.leg_kick(current_time, release,
+                                      decision_ms=self.arrival_time - SWING_CUTOFF_MS)
 
     def _update_ball_position(self, current_time=None):
         """Update ball position using 3D Statcast trajectory + perspective projection."""

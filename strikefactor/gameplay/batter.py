@@ -20,7 +20,8 @@ Two clocks drive it, both the pitch's own:
 
   * the take runs on the pitch's release: his front foot comes down
     `FOOT_DOWN_AFTER_RELEASE_MS` after it, as in the clip it was cut from,
-    and every other sprite keeps its distance in time from that;
+    and he holds the plant until the swing decision closes. A take
+    continues through the recovery between pitches;
   * a swing runs on its contact time: the contact sprite is on screen from
     the instant `PitchSimulation.contact_time` names (when the barrel and
     the ball meet, or when the barrel reaches the contact pose on a miss).
@@ -68,6 +69,14 @@ FOOT_DOWN_AFTER_RELEASE_MS = 235
 # more at the pitcher, met out in front on one inside.
 MAX_BAT_TURN_DEG = 15
 BAT_LENGTH_RANGE = (0.8, 1.35)
+# When the simulation actually found contact, an outside pitch can catch
+# the end of the barrel. Limit its projection to about 2.5 ft past the
+# top glove at the plate (75 px/ft), even on a foreshortened swing.
+MAX_VISIBLE_BAT_PX = 188
+MAX_REACH_TURN_DEG = 44
+MAX_REACH_STRETCH = 2.2
+# Leave room for the rounded cap at the end of the visible barrel.
+BARREL_RANGE = (0.5, 0.96)
 # What each costs, against px of miss, so a swing nearer as filmed wins:
 # turning the bat 5 degrees costs as much as missing by 2 px.
 TURN_COST_PX_PER_DEG = 0.4
@@ -106,9 +115,15 @@ class _BatLayers:
     def __init__(self, body, bat_image, pivot, hands, length, angle_deg):
         self.body = body
         self.bat_image = bat_image
-        self.pivot = tuple(pivot)
-        self.hands = tuple(hands)
-        self.length = length
+        # The grip up to the top glove is baked into the body. Rotating
+        # transparent padding about the original pivot opens a gap there.
+        # Anchor the first opaque shaft pixels, keeping the filmed pose.
+        grip = max(0, bat_image.get_bounding_rect(min_alpha=128).left - pivot[0])
+        a = math.radians(angle_deg)
+        self.pivot = (pivot[0] + grip, pivot[1])
+        self.hands = (hands[0] + grip * math.cos(a), hands[1] + grip * math.sin(a))
+        self.length = length - grip
+        self.sweet_distance = SWEET_SPOT_FRACTION * length - grip
         self.angle_deg = angle_deg
 
 
@@ -127,9 +142,21 @@ class Contact:
             self.sweet_spot = swing.sweet_spot
         else:
             a = math.radians(layers.angle_deg + turn_deg)
-            r = SWEET_SPOT_FRACTION * layers.length * stretch
+            r = layers.sweet_distance * stretch
             self.sweet_spot = (layers.hands[0] + r * math.cos(a), layers.hands[1] + r * math.sin(a))
         self._bat = None
+
+    def barrel_gap(self, target):
+        """Distance to the visible barrel, including contact off the sweet spot."""
+        layers = self.swing.layers
+        if layers is None:
+            return math.dist(target, self.sweet_spot)
+        dx, dy = target[0] - layers.hands[0], target[1] - layers.hands[1]
+        a = math.radians(layers.angle_deg + self.turn_deg)
+        ux, uy = math.cos(a), math.sin(a)
+        length = layers.length * self.stretch
+        along = max(BARREL_RANGE[0] * length, min(BARREL_RANGE[1] * length, dx * ux + dy * uy))
+        return math.hypot(dx - along * ux, dy - along * uy)
 
     def bat(self):
         """The bat as drawn, and its top-left from his feet (right-handed)."""
@@ -166,22 +193,31 @@ class Swing(_Sequence):
     def contact_frame(self):
         return self.frames[self.contact_index]
 
-    def meet(self, target):
+    def meet(self, target, *, reach=False):
         """The `Contact` that puts this swing's sweet spot nearest `target`
         (from his feet, right-handed), within how far the bat may turn and
         stretch."""
         if self.layers is None:
             return Contact(self)
         hx, hy = self.layers.hands
-        r0 = SWEET_SPOT_FRACTION * self.layers.length
+        r0 = self.layers.sweet_distance
         dx, dy = target[0] - hx, target[1] - hy
         turn = math.degrees(math.atan2(dy, dx)) - self.layers.angle_deg
         turn = (turn + 180) % 360 - 180
-        turn = max(-MAX_BAT_TURN_DEG, min(MAX_BAT_TURN_DEG, turn))
+        limit = MAX_REACH_TURN_DEG if reach else MAX_BAT_TURN_DEG
+        turn = max(-limit, min(limit, turn))
         a = math.radians(self.layers.angle_deg + turn)
         # The length along the turned bat that comes nearest the target.
         along = dx * math.cos(a) + dy * math.sin(a)
-        stretch = max(BAT_LENGTH_RANGE[0], min(BAT_LENGTH_RANGE[1], along / r0))
+        if reach:
+            # Use as much of the original bat as possible. The ball only
+            # has to be on the barrel, not centred on the sweet spot.
+            length = self.layers.length
+            maximum = min(MAX_REACH_STRETCH, MAX_VISIBLE_BAT_PX / length)
+            stretch = min(maximum, max(1.0, along / (BARREL_RANGE[1] * length)))
+            stretch = max(BAT_LENGTH_RANGE[0], min(stretch, along / (BARREL_RANGE[0] * length)))
+        else:
+            stretch = max(BAT_LENGTH_RANGE[0], min(BAT_LENGTH_RANGE[1], along / r0))
         return Contact(self, turn, stretch)
 
 
@@ -206,6 +242,8 @@ class SwingBank:
         # until the leg kick.
         self.take = _Sequence([frame(take[0], -10 ** 9)] + [frame(e, e['t_ms']) for e in take[1:]])
         self.stance = self.take.frames[0]
+        check = meta.get('check_swing', {}).get('frames', [])
+        self.check = _Sequence([frame(e, e['t_ms']) for e in check]) if check else None
         self.swings = []
         for s in meta['swings']:
             layers = None
@@ -221,6 +259,8 @@ class SwingBank:
 
     def frames(self):
         yield from self.take.frames
+        if self.check:
+            yield from self.check.frames
         for s in self.swings:
             yield from s.frames
             if s.layers is not None:
@@ -239,7 +279,7 @@ class SwingBank:
             frame.image = flipped[key]
         self.mirrored = on
 
-    def choose(self, target, feet, handedness):
+    def choose(self, target, feet, handedness, *, hit=False):
         """How to meet a ball at `target`, a screen point, standing on
         `feet`: the `Contact` whose sweet spot comes nearest it. Height
         counts most (a bat at the knees under a ball at the belt is plain to
@@ -253,7 +293,19 @@ class SwingBank:
         def miss(c):
             return (abs(c.sweet_spot[1] - rel[1]) + 0.3 * abs(c.sweet_spot[0] - rel[0])
                     + TURN_COST_PX_PER_DEG * abs(c.turn_deg) + LENGTH_COST_PX * abs(c.stretch - 1.0))
-        return min((s.meet(rel) for s in self.swings), key=miss)
+        best = min((s.meet(rel) for s in self.swings), key=miss)
+        if hit and best.barrel_gap(rel) > 5:
+            # Only adjust an already resolved hit. Never bend a missed
+            # swing toward the pitch, or feed this pose back into physics.
+            options = [best] + [s.meet(rel, reach=True) for s in self.swings]
+            def reach_cost(c):
+                # Prefer a longer projection of a level bat over turning a
+                # knee-high swing flat across an outside fastball.
+                excess_turn = max(0, abs(c.turn_deg) - MAX_BAT_TURN_DEG)
+                return max(0, c.barrel_gap(rel) - 4), miss(c) + 2 * excess_turn
+
+            best = min(options, key=reach_cost)
+        return best
 
 
 class Batter:
@@ -261,9 +313,7 @@ class Batter:
         self.screen = screen
         self.bank = bank if bank is not None else SwingBank(get_path(BANK_DIR))
         self.set_handedness('R')
-        self.swing = None
-        self.contact = None
-        self.contact_ms = None
+        self.end_swing()
 
     # ------------------------------------------------------------ handedness
 
@@ -297,26 +347,56 @@ class Batter:
     def draw_stance(self, number=1, xoffset=0, yoffset=0):
         """His stance, between pitches. (`number` and the offsets are the old
         hand-cut set's and are ignored.)"""
+        # The pitch loop ends 700 ms after arrival. Let the take finish
+        # here without blocking Q, which resets us for the next delivery.
+        if self.take_origin_ms is not None:
+            elapsed = pygame.time.get_ticks() - self.take_origin_ms
+            if elapsed < self.bank.take.frames[-1].t_ms:
+                self._blit(self.bank.take.at(elapsed))
+                return
+            self.take_origin_ms = None
         self._blit(self.bank.stance)
 
-    def leg_kick(self, current_time, release_time):
+    def leg_kick(self, current_time, release_time, *, decision_ms=None):
         """The take, timed on the pitch's release (game ms)."""
-        self._blit(self.bank.take.at(current_time - release_time - FOOT_DOWN_AFTER_RELEASE_MS))
+        plant = release_time + FOOT_DOWN_AFTER_RELEASE_MS
+        if self.check_ms is not None and current_time >= self.check_ms + self.bank.check.frames[0].t_ms:
+            self._blit(self.bank.check.at(current_time - self.check_ms))
+            return
+        # The new take flinches away from an inside pitch just after
+        # planting. Stay loaded until a swing can no longer be committed.
+        if self.swing or self.check_ms is not None:
+            elapsed = min(0, current_time - plant)
+        elif current_time >= plant:
+            self.take_origin_ms = max(plant, decision_ms or plant)
+            elapsed = max(0, current_time - self.take_origin_ms)
+        else:
+            elapsed = current_time - plant
+        self._blit(self.bank.take.at(elapsed))
 
-    def choose_swing(self, target):
+    def preview_check(self, arrival_ms):
+        """Sandbox only. Play a checked take without committing a swing."""
+        if self.bank.check and not self.swing:
+            self.check_ms = arrival_ms
+            self.take_origin_ms = None
+
+    def choose_swing(self, target, *, hit=False):
         """How the bank would meet a ball at `target` (a screen point): a
         `Contact`, whose `.swing` is the swing played."""
-        return self.bank.choose(target, self.feet, self.handedness)
+        return self.bank.choose(target, self.feet, self.handedness, hit=hit)
 
-    def start_swing(self, target, contact_ms):
+    def start_swing(self, target, contact_ms, *, hit=False):
         """Commit to a swing whose barrel meets the ball at `target`, a
         screen point, at game time `contact_ms`. Returns the swing."""
-        self.contact = self.choose_swing(target)
+        self.end_swing()
+        self.contact = self.choose_swing(target, hit=hit)
         self.swing = self.contact.swing
         self.contact_ms = contact_ms
         return self.swing
 
     def end_swing(self):
+        self.take_origin_ms = None
+        self.check_ms = None
         self.swing = None
         self.contact = None
         self.contact_ms = None
