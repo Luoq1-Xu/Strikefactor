@@ -165,7 +165,7 @@ import math
 
 import pygame
 
-from strikefactor import outcomes
+from strikefactor import config, outcomes
 from strikefactor.gameplay import bat_contact, bat_path, batted_flight, park, spray
 from strikefactor.ui import gameday_theme as gdt
 from strikefactor.utils.pitch_physics import DEFAULT_CAMERA
@@ -293,7 +293,7 @@ _DEPTH_MARGIN_FT = 1.5
 _MIN_DEPTH_RANGE = (-4.0, 5.0)
 _FRAME_TRACK_SAMPLES = 24
 
-_STRIKE_ZONE_Z = (1.5, 3.5)
+_STRIKE_ZONE_Z = (config.ZONE_BOTTOM_FT, config.ZONE_TOP_FT)
 _STRIKE_ZONE_X = (-0.708, 0.708)   # 17 in
 # The plate and the boxes beside it, from the MLB field diagram: the plate is
 # 17 in across and 17 in from its front edge to the apex; each batter's box is

@@ -79,7 +79,7 @@ class ABSChallengeOverlay:
     VIEW_W = 510
     VIEW_H = 442
     ZONE_DRAW_W = 110
-    ZONE_DRAW_H = 128                 # 110 * 150/130 ≈ 127, rounded
+    ZONE_DRAW_H = round(ZONE_DRAW_W * ABS_ZONE[3] / ABS_ZONE[2])  # the zone's own shape
     PLATE_DRAW_W = ZONE_DRAW_W
     PLATE_DRAW_H = 22
 

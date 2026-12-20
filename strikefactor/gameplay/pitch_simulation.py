@@ -5,7 +5,7 @@ import pandas as pd
 import pygame
 import pygame.gfxdraw
 
-from strikefactor import outcomes
+from strikefactor import config, outcomes
 from strikefactor.engine import contact_audio
 from strikefactor.gameplay import bat_contact, bat_path, defense, spray
 from strikefactor.pitchers.pitcher import count_state as pitch_count_state
@@ -1247,7 +1247,7 @@ class PitchSimulation:
         self.game.balls += 1
         self.new_entry['ball'] = True
         if self.game.umpsound:
-            if self.game.ball[1] > 560:  # Below strike zone (ZONE_BOTTOM)
+            if self.game.ball[1] > config.ZONE_BOTTOM:  # Below strike zone
                 self.game.sound_manager.schedule_sound('ball_low', delay=450)
             else:
                 self.game.sound_manager.schedule_sound('ball', delay=450)

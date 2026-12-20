@@ -77,10 +77,12 @@ def pitcher_short(name):
     return pitcher_display(name).split()[-1]
 
 
-# ── Strike zone (matches gameplay; see strikefactor/config.py) ───────────
-SZ_X_HALF = 0.83   # ft, half-width of the plate
-SZ_Z_MIN = 1.5     # ft, bottom of the zone
-SZ_Z_MAX = 3.5     # ft, top of the zone
+# ── Strike zone (the gameplay zone, from strikefactor/config.py) ─────────
+from strikefactor.config import ZONE_BOTTOM_FT, ZONE_TOP_FT  # noqa: E402
+
+SZ_X_HALF = 0.83          # ft, half-width of the plate
+SZ_Z_MIN = ZONE_BOTTOM_FT  # ft, bottom of the zone
+SZ_Z_MAX = ZONE_TOP_FT     # ft, top of the zone
 
 # Commit point: where a hitter must decide. ~167ms before the ball reaches the
 # plate at typical velocity, which lands at roughly 23.8 ft of remaining

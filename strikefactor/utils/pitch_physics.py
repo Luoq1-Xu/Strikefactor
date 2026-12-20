@@ -246,11 +246,11 @@ class UmpireCamera:
         return x_ft, z_ft
 
 
-# Default camera calibrated to match existing strike zone:
-#   Strike zone screen rect: top-left (565, 410), size 130x150
-#   Center: (630, 485)
-#   Real strike zone: 17" wide (1.417 ft), ~2 ft tall (1.5 to 3.5 ft)
-#   Camera: 5 ft behind plate, at 2.5 ft height (zone midpoint)
+# Default camera, calibrated to the old 1.5-3.5 ft strike zone:
+#   Strike zone screen rect: top-left (565, 410), size 130x150, centre (630, 485)
+#   Camera: at 2.5 ft height (that zone's midpoint), 75 px per ft at the plate
+# The zone itself is now Trout's ABS zone (config.ZONE_TOP_FT / ZONE_BOTTOM_FT),
+# whose midpoint is within 0.02 ft of 2.5, so the camera is unchanged.
 DEFAULT_CAMERA = UmpireCamera(
     cam_dist=30.0,
     cam_height=2.5,
