@@ -49,16 +49,16 @@ def _finish(anim, step=16, recorder=None):
     pytest.fail("live baserunning did not settle")
 
 
-def _pickup(anim, time=2.9, point=(40, 220), *, ready_cutoff=False):
+def _pickup(anim, time=2.9, point=(40, 220), *, ready_cutoff=False, primary="RF"):
     anim._elapsed = anim._secured_at_ms = anim._anim_ms(time)
     anim._secured = True
-    anim._primary_role = "RF"
-    anim.fielders["RF"].pos[:] = ha._to_screen(*point)
+    anim._primary_role = primary
+    anim.fielders[primary].pos[:] = ha._to_screen(*point)
     anim.fielders["SS"].pos[:] = ha._to_screen(*BASE_FT[2])
     cutoff_y = (point[1]+BASE_FT[2][1])/2 if ready_cutoff else point[1]/2
     anim.fielders["2B"].pos[:] = ha._to_screen(point[0]/2, cutoff_y)
     anim.fielders["C"].pos[:] = ha._to_screen(*BASE_FT[4])
-    anim._ball = anim._ball_shadow = tuple(anim.fielders["RF"].pos)
+    anim._ball = anim._ball_shadow = tuple(anim.fielders[primary].pos)
     anim._begin_return_play()
     anim._stand_down_non_primary(keep_at_bag=True)
 
@@ -367,6 +367,43 @@ def test_cutoff_can_redirect_to_an_existing_runner_instead_of_only_the_batter(st
     assert redirect.runner_id == "1"
     assert anim._return_legs[0] == original
     assert any(e.label == "RETURN 3B" for e in record.events)
+
+
+@pytest.mark.parametrize("step", [16, 250])
+def test_a_cutoff_redirect_throws_from_the_holder_not_from_the_bag_he_left(step):
+    # Third takes the throw on his bag, chases the lead runner down the line
+    # until he scores, then the runner from first is sent and recalled. The
+    # redirected throw has to leave from where third now stands; it used to
+    # leave from third base, the ball jumping there from his glove.
+    anim = _animation(bases=(1, 3), level="gold_glove")
+    _early_send(anim)  # the runner on third breaks for home
+    anim._circuits["1"].commit_next(1.0)
+    _pickup(anim, time=3.0, point=(-50, 240), primary="LF")
+    commands = [(3500, anim.retreat_runner), (5100, anim.send_runner), (6900, anim.send_runner),
+                (7100, anim.send_runner), (8900, anim.retreat_runner)]
+    recorder = FieldingRecorder(anim, "redirect after a rundown")
+    released = {}
+    while not anim.finished and anim._elapsed < 25000:
+        before_s = anim._elapsed / (1000*anim.time_scale)
+        anim.update(min(anim._elapsed + step, commands[0][0] if commands else math.inf))
+        recorder.capture(anim)
+        now_s = anim._elapsed / (1000*anim.time_scale)
+        for leg in anim._return_legs:
+            if before_s < leg.release_s <= now_s:
+                released[leg] = ha._to_field_ft(anim.fielders[leg.thrower].pos)
+        if commands and anim._elapsed >= commands[0][0]:
+            commands.pop(0)[1]()
+    record = recorder.record
+    assert record is not None
+    assert any(e.label == "RUNDOWN START" and e.role == "3B" for e in record.events)
+    redirect = next(e for e in record.events if e.label == "CUTOFF REDIRECT 2B")
+    assert redirect.role == "3B"
+    throws = [(leg, holder) for leg, holder in released.items()
+              if leg.thrower == "3B" and leg.receiver != "3B" and leg.release_s > redirect.time_ms/(1000*anim.time_scale)]
+    assert throws
+    for leg, holder in throws:
+        assert math.dist(holder, BASE_FT[3]) > 10  # he really had left the bag
+        assert leg.origin == pytest.approx(holder, abs=1.0)
 
 
 @pytest.mark.parametrize("step", [16, 250])

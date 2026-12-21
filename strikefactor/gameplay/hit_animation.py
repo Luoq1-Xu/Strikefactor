@@ -5779,7 +5779,11 @@ class HitAnimation:
         threat = self._circuits[self._return_runner]
         if threat.stopped_at_s is None and threat.target_base == self._return_base and threat.arrival_s > now_s:
             return
-        choice = self._choose_return(first.target, now_s, holder=first.receiver,
+        # Throw from where the holder stands. On a relay that is the spot the
+        # throw to him was aimed at, but a holder who has since moved (a
+        # rundown chase, then a follow-up throw) would launch from a bag he left.
+        point = _to_field_ft(self.fielders[first.receiver].pos)
+        choice = self._choose_return(point, now_s, holder=first.receiver,
             transfer_s=max(0.0, last.release_s-now_s), allow_relay=False)
         if choice is None:
             eligible = [(rid, r) for rid, r in self._circuits.items()
@@ -5788,7 +5792,7 @@ class HitAnimation:
                 return
             rid, route = min(eligible, key=lambda pair: pair[1].start_base)
             base = route.target_base if route.target_base > 1 and route.arrival_s > now_s else max(2, route.target_base+1)
-            legs, approaches = self._return_schedule(base, first.target, now_s,
+            legs, approaches = self._return_schedule(base, point, now_s,
                 holder=first.receiver, transfer_s=max(0.0, last.release_s-now_s), allow_relay=False)
         else:
             rid, base, legs, approaches = choice.runner_id, choice.base, choice.legs, choice.approaches
