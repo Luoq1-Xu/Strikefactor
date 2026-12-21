@@ -156,9 +156,6 @@ class ReviewOverlay:
     def _history_caption_rect(self):
         return pygame.Rect(24, self._list_rect().bottom + 8, 260, 24)
 
-    def _playback_caption_rect(self):
-        return pygame.Rect(24, self.game.internal_height - 121, self.game.internal_width - 48, 22)
-
     def _timeline(self):
         return pygame.Rect(24, self.game.internal_height - 96, self.game.internal_width - 48, 14)
 
@@ -305,7 +302,7 @@ class ReviewOverlay:
     def render(self, screen):
         if not self._active:
             return
-        w, h = self.game.internal_width, self.game.internal_height
+        w = self.game.internal_width
         screen.fill(gdt.BG)
         self._text(screen, "REVIEW", pygame.Rect(24, 20, 96, 24), font='small')
         record = self.focus
@@ -348,9 +345,6 @@ class ReviewOverlay:
                 pygame.draw.line(screen, (190, 165, 85), (x, timeline.y), (x, timeline.bottom), 2)
             x = timeline.x + p.time_ms / duration * timeline.width
             pygame.draw.circle(screen, gdt.FG, (round(x), timeline.centery), 5)
-            event_label = next((label for t, label in reversed(adapter.events) if t <= p.time_ms), "")
-            self._text(screen, f"{p.time_ms / 1000:.2f} / {p.duration_ms / 1000:.2f} S · "
-                       f"{adapter.clock_label} · {event_label}", self._playback_caption_rect(), color=gdt.DIM)
         else:
             message = ("No pitches to review yet." if not self.store.records else
                        "Select pitches using the history checkboxes." if self.view == "zone" else
@@ -362,11 +356,3 @@ class ReviewOverlay:
                 selected = adapter.playback.speed == adapter.speeds[int(action[-1])]
             pygame.draw.rect(screen, gdt.FG if selected else gdt.DIVIDER, rect, 0 if selected else 1)
             self._text(screen, label, rect.inflate(-12, -8), color=gdt.BG if selected else gdt.FG)
-        hints = [("SPACE PLAY/PAUSE", (pygame.K_SPACE,)),
-                 ("LEFT/RIGHT SCRUB", (pygame.K_LEFT, pygame.K_RIGHT)),
-                 ("UP/DOWN PITCH", (pygame.K_UP, pygame.K_DOWN)),
-                 ("1/2/3 SPEED", (pygame.K_1, pygame.K_2, pygame.K_3)),
-                 ("TAB CAMERA", (pygame.K_TAB,))]
-        hint = " · ".join(label for label, keys in hints
-                          if all(view_for_key(self.game.key_binding_manager, k) is None for k in keys))
-        self._text(screen, hint + " · ESC CLOSE", pygame.Rect(24, h - 27, w - 48, 22), color=gdt.DIM)

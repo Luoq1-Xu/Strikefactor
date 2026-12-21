@@ -24,7 +24,6 @@ def fit_surface(screen, source, rect):
 class PitchView:
     speeds = (0.25, 0.5, 1.0)
     speed_labels = ("0.25x", "0.5x", "1x")
-    clock_label = "PITCH TIME · RELEASE ALIGNED · 1x = REAL TIME"
     step_ms = 10
 
     def __init__(self, game, records, focus):
@@ -90,9 +89,6 @@ FLIGHT_RAMP_MS = 200
 class SwingView:
     speeds = (1 / 12, 0.25, 1.0)
     speed_labels = ("1/12x", "0.25x", "1x")
-    clock_label = "PITCH TIME · SWING WINDOW · 1x = REAL TIME"
-    flight_clock_label = "PITCH TIME · SWING + BALL OFF THE BAT · EASES TO 1x"
-    finish_clock_label = "PITCH TIME · SWING + FOLLOW-THROUGH · EASES TO 1x"
     step_ms = 5
 
     def __init__(self, game, record):
@@ -105,8 +101,6 @@ class SwingView:
             self.playback = Playback(duration, speed=1 / 12,
                                      hold_at_ms=frame, hold_wall_ms=CONTACT_HOLD_WALL_MS,
                                      ramp_at_ms=frame, ramp_ms=FLIGHT_RAMP_MS)
-            self.clock_label = (self.flight_clock_label if self.renderer.has_flight
-                                else self.finish_clock_label)
         else:
             self.playback = Playback(duration, speed=1 / 12)
 
@@ -128,7 +122,6 @@ class SwingView:
 class FieldingView:
     speeds = (0.25, 0.5, 1.0)
     speed_labels = ("0.25x", "0.5x", "1x")
-    clock_label = "ORIGINAL ANIMATION TIME"
     step_ms = 100
 
     def __init__(self, game, record):

@@ -923,7 +923,7 @@ def test_a_struck_swing_renders_in_every_view(overlay):
             _run(overlay, rec)
 
 
-# ---- The camera stands where the label says --------------------------------
+# ---- The camera stands where it says it does --------------------------------
 
 @pytest.mark.parametrize("hand,pitcher_left", [("R", False), ("L", True)])
 def test_the_side_camera_stands_on_the_batters_open_side(overlay, hand, pitcher_left):
@@ -955,26 +955,9 @@ def test_the_side_camera_stands_on_the_batters_open_side(overlay, hand, pitcher_
     assert overlay._project((0.0, 0.0, 4.0))[1] < overlay._project((0.0, 0.0, 1.0))[1]
 
 
-@pytest.mark.parametrize("hand", ["R", "L"])
-def test_the_side_caption_names_the_line_the_camera_is_on(overlay, hand):
-    """The caption is the only thing that says where the viewer is standing,
-    so it is the thing that can quietly outlive the geometry — which is how
-    this view came to be captioned `PITCHER ->` while drawing the opposite.
-    Read the arrows back out of the picture instead of trusting them."""
-    overlay.trigger(record=make_record(hand=hand))
-    overlay._view = 0
-    label = overlay._axis_label()
-    mound_left = overlay._project((0.0, 6.0, 0.0))[0] < overlay._project((0.0, -6.0, 0.0))[0]
-    assert label.startswith("FROM 3B SIDE" if mound_left else "FROM 1B SIDE")
-    assert ("<- PITCHER" in label) is mound_left
-    assert ("PITCHER ->" in label) is not mound_left
-    # And the batter is filmed from their open side, never their back.
-    assert (overlay._side_camera_x() > 0) is (hand == "L")
-
-
 def test_the_overhead_view_is_a_birds_eye_not_a_worms_eye(overlay):
-    """Third base left, first base right, pitcher up — matching the labels,
-    which the projection contradicted: `+x` *is* the third-base side (a
+    """Third base left, first base right, pitcher up. The projection
+    once had it the other way round: `+x` *is* the third-base side (a
     right-hander's pivot is at `+1.53`) and it was drawn on the right."""
     overlay.trigger(record=make_record())
     overlay._view = 1
@@ -1026,8 +1009,6 @@ def test_the_umpire_camera_faces_the_pitcher_from_behind_the_plate(
     plate = overlay._project((0.0, 0.0, 2.5))
     assert (overlay._project(knob)[0] < plate[0]) is expect_left
     assert plate[0] == pytest.approx(overlay._view_rect().centerx, abs=1.0)
-    label = overlay._axis_label()
-    assert label.startswith("UMPIRE") and "<- 3B" in label
 
 
 def test_the_umpire_camera_stands_where_the_at_bat_camera_does(overlay):

@@ -36,8 +36,9 @@ wall-clock second (Space during it pauses on that frame; a seek onto it does
 not hold again; every loop pass does), and from there the rate eases from the
 chosen speed up to 1× over 200 ms of pitch time, so a fly ball's flight is not
 a minute long at 1/12×. Remapped view shortcuts win over local transport shortcuts (except
-close); conflicting local hints are suppressed and all those controls remain
-available as buttons.
+close), and all those controls remain available as buttons. The workspace prints
+no key hints and no clock line, and Swing's picture carries no camera or plate
+captions.
 
 Each view retains its own playback position, speed and loop state when switching
 away and back. Changing the focused pitch does not restart a trajectory
@@ -177,7 +178,7 @@ view-state preservation, deterministic seeking, source timestamps, FPS-independe
 transport, isotropic swing layout, modal return/QUIT/error handling, and event
 batch isolation. Existing swing and fielding geometry/rendering tests remain in
 place. Headless visual previews were also checked with the list both open and
-closed; the history count and playback caption have separate layout bounds.
+closed; the history count and the timeline have separate layout bounds.
 
 ```bash
 pytest -n0 tests/test_review.py tests/test_swing_replay.py tests/test_fielding_replay.py

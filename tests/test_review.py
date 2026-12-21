@@ -12,6 +12,7 @@ from strikefactor.gameplay.fielding_record import FieldingEvent, FieldingFrame, 
 from strikefactor.gameplay.review_record import PitchPoint, ReviewRecord, from_simulation
 from strikefactor.gameplay.review_store import ReviewStore
 from strikefactor.key_binding_manager import KeyAction
+from strikefactor.ui import gameday_theme as gdt
 from strikefactor.ui.review_modal import can_review, run_modal
 from strikefactor.ui.review_overlay import ReviewOverlay
 from strikefactor.ui.review_playback import Playback
@@ -353,7 +354,7 @@ def test_views_seek_deterministically_and_layout_contains_controls(game, view_na
     panel.render(game.screen)
     assert pygame.image.tobytes(game.screen, 'RGB') == first
     assert random.getstate() == rng
-    assert not panel._history_caption_rect().colliderect(panel._playback_caption_rect())
+    assert not panel._history_caption_rect().colliderect(panel._timeline())
     assert not panel._list_rect().colliderect(panel._history_caption_rect())
     buttons = panel._buttons()
     for i, (_, _, rect) in enumerate(buttons):
@@ -695,6 +696,21 @@ def test_the_camera_button_names_each_of_the_three_cameras(game):
     assert seen == ['SIDE', 'OVERHEAD', 'UMPIRE', 'SIDE']
 
 
+@pytest.mark.parametrize('view_name', ['zone', 'swing', 'fielding'])
+def test_no_text_is_drawn_between_the_picture_and_timeline_or_under_the_buttons(game, view_name):
+    publish(game.review_store, swing=make_record(), fielding=field_clip())
+    panel = ReviewOverlay(game)
+    panel.trigger(view=view_name)
+    panel.sidebar = False
+    panel.render(game.screen)
+    content_bottom = panel._content_rect().bottom
+    buttons_bottom = max(rect.bottom for _, _, rect in panel._buttons())
+    for strip in (pygame.Rect(0, content_bottom, 1280, panel._timeline().top - content_bottom),
+                  pygame.Rect(0, buttons_bottom, 1280, 720 - buttons_bottom)):
+        blank = pygame.mask.from_threshold(game.screen.subsurface(strip), gdt.BG, (1, 1, 1, 255))
+        assert blank.count() == strip.width * strip.height
+
+
 def test_remapped_tab_still_opens_its_view_and_camera_button_still_works(game):
     publish(game.review_store, swing=make_record())
     game.key_binding_manager.keys[KeyAction.SWING_REPLAY] = pygame.K_TAB
@@ -809,7 +825,6 @@ def test_a_swing_with_a_flight_holds_on_contact_and_names_where_it_landed(game):
     assert view.events == view.renderer.review_events()
     assert [label for _, label in view.events] == ["START", "CONTACT", "LANDS"]
     assert view.events[1][0] == pytest.approx(contact)
-    assert view.clock_label == SwingView.flight_clock_label
     p.step_event(view.events, 1)
     assert p.time_ms == pytest.approx(contact) and p.paused
 
@@ -824,4 +839,3 @@ def test_a_miss_holds_on_its_frame_and_then_finishes_the_swing(game):
     assert view.playback.hold_at_ms == pytest.approx(frame)
     assert view.playback.ramp_at_ms == pytest.approx(frame)
     assert [label for _, label in view.events] == ["START", "MISS", "FINISH"]
-    assert view.clock_label == SwingView.finish_clock_label

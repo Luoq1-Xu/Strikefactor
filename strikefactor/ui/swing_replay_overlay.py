@@ -1067,7 +1067,6 @@ class SwingReplayOverlay:
 
         surface.set_clip(prev_clip)
         pygame.draw.rect(surface, gdt.DIVIDER, rect, 1)
-        self._draw_axis_labels(surface)
 
     # -- static reference -------------------------------------------------
 
@@ -1087,14 +1086,6 @@ class SwingReplayOverlay:
             plate_x = self._project((0.0, 0.0, 0.0))[0]
             pygame.draw.line(surface, gdt.DIM_SOFT,
                              (plate_x, rect.y), (plate_x, ground), 1)
-            # Labelled on the catcher's side of the line, which changes screen
-            # side with the camera. Pinned to +4 px it sat out in front of the
-            # plate for a first-base camera, i.e. across the contact point,
-            # the bat and the ball — the busiest few inches of the view.
-            behind = 1 if self._project((0.0, -1.0, 0.0))[0] > plate_x else -1
-            gdt.blit_text(surface, "PLATE", self._f()['micro'],
-                          (plate_x + 4 * behind, ground - 16), gdt.DIM_SOFT,
-                          align='left' if behind > 0 else 'right')
             top = self._project((0.0, 0.0, _STRIKE_ZONE_Z[1]))[1]
             bottom = self._project((0.0, 0.0, _STRIKE_ZONE_Z[0]))[1]
             pygame.draw.rect(surface, gdt.DIM_SOFT,
@@ -1364,29 +1355,6 @@ class SwingReplayOverlay:
             edge, y, side = block.right if away > 0 else block.left, block.top - 14, away
         gdt.blit_text(surface, "WALL", self._f()['micro'], (edge + 4 * side, y),
                       faded(gdt.DIM), align='left' if side > 0 else 'right')
-
-    def _axis_label(self):
-        """The caption under the view, naming what each screen axis is.
-
-        A method rather than a literal because the SIDE camera swaps foul
-        lines with the batter, and which line it is standing on is the one
-        thing the player cannot read off the picture — a mirrored swing is
-        still a swing. Kept together with the projection so a test can hold
-        the two to the same story; a caption that outlives the geometry it
-        describes is exactly the fault this view was drawn wrong by before.
-        """
-        if self._view == _VIEW_OVERHEAD:
-            return "OVERHEAD  <- 3B   1B ->"
-        if self._view == _VIEW_UMPIRE:
-            return "UMPIRE  <- 3B   1B ->"
-        if self._side_camera_x() > 0:
-            return "FROM 3B SIDE  <- PITCHER   CATCHER ->"
-        return "FROM 1B SIDE  <- CATCHER   PITCHER ->"
-
-    def _draw_axis_labels(self, surface):
-        rect = self._view_rect()
-        gdt.blit_text(surface, self._axis_label(), self._f()['micro'],
-                      (rect.x + 6, rect.bottom - 18), gdt.DIM_SOFT)
 
     # -- moving parts -----------------------------------------------------
 
