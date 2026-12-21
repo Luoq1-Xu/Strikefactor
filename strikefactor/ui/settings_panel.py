@@ -301,6 +301,7 @@ class SettingsPanel(_RowPanel):
             ('baserunning', "BASERUNNING", 'cycle_baserunning_mode'),
             ('strikezone', "STRIKEZONE", 'toggle_strikezone'),
             ('abs', "ABS CHALLENGE", 'toggle_abs'),
+            ('pitch_location', "PITCH LOCATION", 'toggle_pitch_location'),
             ('foul_animation', "FOUL ANIMATION", 'toggle_foul_animation'),
         ]),
         ("PRESENTATION", [
@@ -316,6 +317,7 @@ class SettingsPanel(_RowPanel):
     _BOOL_SETTING = {
         'strikezone': 'show_strikezone',
         'abs': 'abs_enabled',
+        'pitch_location': 'show_pitch_location',
         'foul_animation': 'foul_animation_enabled',
         'umpire_sound': 'umpire_sound',
     }

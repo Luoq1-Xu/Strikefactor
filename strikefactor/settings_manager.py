@@ -140,6 +140,9 @@ class SettingsManager:
             "display_fps": 60,           # Options: 60, 120
             "engine_fps": 60,            # Options: 60, 120 (60 = original physics)
             "abs_enabled": True,         # MLB-style ball/strike challenge system
+            # The ring left where a pitch crossed the plate. Off, the ball
+            # leaves no trace once it arrives: only an ABS review shows it.
+            "show_pitch_location": True,
             "foul_animation_enabled": True,  # Play the hit animation for foul balls
             "hud_mode": "legacy",        # "legacy" | "broadcast" | "minimal"
             "defense_strength": "league", # How good the defense behind the pitcher is

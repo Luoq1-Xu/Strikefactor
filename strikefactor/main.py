@@ -1167,6 +1167,12 @@ class Game:
         if not self.settings_manager.get_setting("abs_enabled"):
             self.pending_challenge = None
 
+    def toggle_pitch_location_setting(self):
+        """Show or hide the ring where the last pitch crossed the plate.
+        Read every frame it would be drawn, so nothing needs refreshing."""
+        current = self.settings_manager.get_setting("show_pitch_location")
+        self.settings_manager.set_setting("show_pitch_location", not current)
+
     def toggle_foul_animation_setting(self):
         """Toggle the foul-ball hit animation on or off. Read per-foul at
         trigger time, so no mid-game teardown is needed."""
