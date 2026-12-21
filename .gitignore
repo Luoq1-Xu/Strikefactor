@@ -83,3 +83,10 @@ key_bindings.json
 
 # Claude md
 CLAUDE.md
+
+# Sprite-making leftovers: reference clips, raw cuts, comparison images.
+# The finished sprites live in strikefactor/assets/images/.
+/Claude outputs/
+/sprite-rework/
+/sprite_builds/
+/strikefactor/assets/images/batter/trout.zip
