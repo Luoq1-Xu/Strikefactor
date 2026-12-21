@@ -52,6 +52,7 @@ include-package-data = false
 strikefactor = [
     "assets/**/*.png",
     "assets/**/*.mp3",
+    "assets/images/batter/*/batter.json",  # the batter's swing bank (gameplay/batter.py)
     "ai/*.pkl",                          # umpire model + seed pitch-selection AIs
     "data/pitch_locations.json",
     "data/pitcher_attributes.json",

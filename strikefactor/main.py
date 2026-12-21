@@ -5,7 +5,7 @@ import sys
 
 import pygame
 
-from strikefactor import outcomes, paths
+from strikefactor import config, outcomes, paths
 from strikefactor.ai import compat as ai_compat
 from strikefactor.ai.AI_2 import ERAI, build_state
 from strikefactor.ai.batter_profile import BatterProfile
@@ -1452,7 +1452,7 @@ class Game:
         the ABS reversal can use it."""
         self.balls += 1
         if with_sound and self.umpsound:
-            if ball_y > 560:
+            if ball_y > config.ZONE_BOTTOM:
                 self.sound_manager.schedule_sound('ball_low', delay=450)
             else:
                 self.sound_manager.schedule_sound('ball', delay=450)

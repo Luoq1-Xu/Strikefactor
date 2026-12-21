@@ -188,7 +188,7 @@ class ReviewOverlay:
             controls += [(f"speed{i}", label, 72) for i, label in enumerate(adapter.speed_labels)]
             controls += [("loop", "LOOP ON" if p.loop else "LOOP OFF", 95)]
             if isinstance(adapter, SwingView):
-                controls += [("camera", "SIDE / OVERHEAD", 164)]
+                controls += [("camera", adapter.camera_name, 164)]
             for action, label, width in controls:
                 specs.append((action, label, pygame.Rect(x, h - 66, width, 28)))
                 x += width + 8
@@ -360,8 +360,6 @@ class ReviewOverlay:
             selected = action == self.view
             if adapter is not None and action.startswith("speed"):
                 selected = adapter.playback.speed == adapter.speeds[int(action[-1])]
-            if adapter is not None and action == "camera":
-                label = "SIDE" if adapter.camera == 0 else "OVERHEAD"
             pygame.draw.rect(screen, gdt.FG if selected else gdt.DIVIDER, rect, 0 if selected else 1)
             self._text(screen, label, rect.inflate(-12, -8), color=gdt.BG if selected else gdt.FG)
         hints = [("SPACE PLAY/PAUSE", (pygame.K_SPACE,)),

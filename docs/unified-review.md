@@ -28,10 +28,16 @@ remain visible above every view.
 Shared transport: play/pause, restart, seekable timeline with event snapping,
 previous/next event, three view-specific speeds and loop. Space restarts from a
 finished clip. Left/Right scrub in source-time increments, Home/End seek to the
-boundaries, 1/2/3 choose the labelled speed. Tab or the camera button toggles
-Swing's side/overhead view without resetting playback. Remapped view shortcuts
-win over local transport shortcuts (except close); conflicting local hints are
-suppressed and all those controls remain available as buttons.
+boundaries, 1/2/3 choose the labelled speed. Tab or the camera button cycles
+Swing's side, overhead and umpire (behind-the-plate) views without resetting
+playback. Swing's transport also has a frame hold and a ramp: playing through
+contact (on a miss, the frame the miss is read on) dwells there for one
+wall-clock second (Space during it pauses on that frame; a seek onto it does
+not hold again; every loop pass does), and from there the rate eases from the
+chosen speed up to 1× over 200 ms of pitch time, so a fly ball's flight is not
+a minute long at 1/12×. Remapped view shortcuts win over local transport shortcuts (except
+close); conflicting local hints are suppressed and all those controls remain
+available as buttons.
 
 Each view retains its own playback position, speed and loop state when switching
 away and back. Changing the focused pitch does not restart a trajectory
@@ -43,7 +49,16 @@ adapter references so they cannot defeat recording eviction.
 - `gameplay/review_record.py`: frozen `ReviewRecord` and timestamped `PitchPoint`.
   Metadata includes the committed hand, count, bases and inning/session scope.
   Payloads are the existing pitch trajectory object, optional `SwingRecord`, and
-  optional `FieldingRecord`—not copies of their physical models.
+  optional `FieldingRecord`—not copies of their physical models. A batted
+  swing's `SwingRecord.flight` is `gameplay/batted_flight.BattedFlight`, read
+  off the `HitAnimation` that flew the ball (`replay_flight`): its track, arc
+  and pacing, the launch a grounder's first bounce is found from, the fence's
+  verdict on it (`park.OUT_OF_PARK` / `park.OFF_THE_WALL`), and when the net
+  stopped a foul in the air. Where it meets the fence is the flight's own
+  geometry (`BattedFlight.fence_s`), with the park laid out from the track's
+  origin as the field lays it out from the plate. The bat's finish after the clip's
+  frame is `bat_path.SwingFinish`, which is the engine's swing up to that frame
+  and is never swept by `bat_contact`.
 - `gameplay/review_store.py`: session-local identity, publication, latest-eligible
   lookup, ABS metadata revisions and fielding retention. IDs are allocated before
   the pitch is played, as `(session generation, sequence)`. They are independent
@@ -83,7 +98,7 @@ resuming saved GameDay state does not claim to restore unsaved replay clips.
 | View | Source | Clock / default |
 | --- | --- | --- |
 | PitchViz | Original screen samples, re-centred on the zone | Release-aligned pitch milliseconds; 0.25×; loop with a 400 ms source-time endpoint hold |
-| Swing | Existing `SwingRecord` and `SwingReplayOverlay` geometry/diagnostics | Swing-window pitch milliseconds; 1/12× |
+| Swing | Existing `SwingRecord` and `SwingReplayOverlay` geometry/diagnostics, then `SwingRecord.flight` and the bat's finish | Swing-window pitch milliseconds, then the ball to its first touch of the ground or the wall, or the bat to rest, whichever is later; 1/12×, easing to 1× after the frame |
 | Fielding | Existing immutable frames and `fielding_renderer.draw_frame` | Original-animation milliseconds; 0.5× |
 
 Pitch and Swing speed labels are literal fractions of real pitch time. A
@@ -98,7 +113,23 @@ flight holds while the longest finishes. Fielding
 samples its original collision/possession boundaries and does not interpolate
 through them. Swing embeds its original renderer without the old modal chrome;
 its projection is re-fitted isotropically when the history sidebar changes width.
-Seeking to the endpoint also completes the diagnostic ghost fade.
+Its diagnostics (contact mark, ghost bat, spray ray) appear on the contact frame
+and stay up after it. After contact the ball flies the animation's own flight
+from the contact point until it first touches the ground — the landing, a
+grounder's real first bounce (`ball_flight.first_bounce_distance_ft`), or the
+foot of the net it struck — or the face of the outfield wall, and is held
+there; a catch does not cut it short. The wall is drawn in every view from the
+frame on (it fades in after it: from behind the plate it is a band across the
+middle of the zone): from the side, a block where the ball meets it, which a
+home run is seen to clear and a ball off the wall stops against; from above,
+its foot from pole to pole; from behind the plate, solid, so a home run drops
+out of sight beyond it. A ball meeting the fence is kept at least
+`batted_flight.RIM_CLEARANCE_FT` to the side of the rim its verdict put it,
+since it is drawn bigger than it is. A missed pitch carries on into the mitt. The bat carries on from the
+frame into a finish over the lead shoulder, and the clip runs until the later of
+the ball and the bat comes to rest. Each camera pulls back to hold the plate,
+the ball and the finishing bat, as a function of clip time alone, so scrubbing
+and playing draw the same frame.
 
 There is **no** continuous cross-view timeline or automatic pitch-to-field cut.
 Source times are explicit and never inferred from display FPS or normalized

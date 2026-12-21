@@ -37,6 +37,7 @@ from strikefactor.engine import contact_audio
 from strikefactor.gameplay import (
     ball_flight,
     batted_ball_path,
+    batted_flight,
     extra_bases,
     force_play,
     ground_roll,
@@ -1077,66 +1078,12 @@ def _lerp(a, b, t):
 
 # ---- Flight deceleration ---------------------------------------------------
 #
-# A batted ball is slower when it reaches the grass than it was when it
-# left the bat, and `ground_roll` already says by how much. The flight did
-# not: horizontal motion was linear in time, so the ball crossed its whole
-# path at its *average* speed and then changed speed in a single frame at
-# the landing transition — down to 53% of it on a 90 mph grounder and to
-# 8% on a 45 mph roller, which is the ball visibly hitting a wall of
-# molasses the moment it reaches the outfield grass. Every shape had it
-# (0.61-0.95 across the airborne ones); the grounder is worst because its
-# whole path is the part where a ball is decelerating hardest.
-#
-# The fix is not a new model — it is the model that was already written
-# down. `ground_roll.grounder_landing_fraction` derives the end-of-path
-# speed by assuming a roughly uniform deceleration from v0 to v_end whose
-# time-average is the retention curve's `r * v0`; all that was missing was
-# for the animation to fly that profile instead of the average of it.
-# Velocity linear in time makes position quadratic, and parameterising on
-# `f` = landing speed / average speed gives the whole family at once:
-#
-#     p(u) = (2 - f) u - (1 - f) u²
-#
-# f = 1 is the old linear motion, f = 0 is a ball that dies exactly as it
-# arrives. It covers the same path in the same time as the linear one, so
-# `flight_time_s`, `duration_ms` and every whole-flight schedule built on
-# them are untouched; what changes is that the ball arrives travelling at
-# precisely the speed `_init_ball_on_ground` then hands to `ground_roll`.
-#
-# The implied contact speed, `(2 - f) * v_avg`, is the check that this is
-# physics and not an easing curve: on a grounder it comes out at the exit
-# velocity itself (v_avg = r·EV and v_end = (2r-1)·EV, so v0 = EV), and on
-# a 100 mph line drive at 145 ft/s against a horizontal component of 143.
-
-
-def _decel_path_fraction(u, end_speed_ratio):
-    """Fraction of the path covered at time fraction `u`.
-
-    `end_speed_ratio` is the ball's speed at landing over its average
-    speed across the flight. Clamped into [0, 1]: above 1 would mean a
-    ball that speeds up on its way down, and below 0 one that goes
-    backwards.
-    """
-    u = max(0.0, min(1.0, u))
-    f = max(0.0, min(1.0, end_speed_ratio))
-    return (2.0 - f) * u - (1.0 - f) * u * u
-
-
-def _decel_time_fraction(s, end_speed_ratio):
-    """Inverse of `_decel_path_fraction` — when the ball reaches `s`.
-
-    The positive root of `(1-f)u² - (2-f)u + s = 0`. Needed wherever the
-    defense asks "when does the ball get *here*" about a point partway
-    down the path, which is `_path_intercept` on the two low shapes.
-    """
-    s = max(0.0, min(1.0, s))
-    f = max(0.0, min(1.0, end_speed_ratio))
-    a = 1.0 - f
-    if a < 1e-9:
-        return s
-    b = 2.0 - f
-    disc = max(0.0, b * b - 4.0 * a * s)
-    return max(0.0, min(1.0, (b - math.sqrt(disc)) / (2.0 * a)))
+# How a batted ball slows along its path, `p(u) = (2 - f) u - (1 - f) u²`.
+# Lives in `batted_flight`, with the note on why, so the swing replay can
+# evaluate the same flight without importing pygame. The private names stay
+# because every pacing call in this file, and its tests, use them.
+_decel_path_fraction = batted_flight.decel_path_fraction
+_decel_time_fraction = batted_flight.decel_time_fraction
 
 
 def _arc_sine(a, b, peak, t, phase=None, ground=None):
@@ -2298,6 +2245,41 @@ class HitAnimation:
         if self.flight_path is None:
             return _lerp(HOME, self._hit_end, progress)
         return _to_screen(*self.flight_path.point_ft(progress))
+
+    @property
+    def replay_flight(self):
+        """This ball's flight as pure data, for the swing replay, or None.
+
+        Everything the replay needs to fly the ball off the bat as this
+        animation flew it — the track, the arc and the pacing, and for a
+        grounder the launch it needs to find its first bounce — plus what the
+        fence made of it (a home run, or a ball off the wall, which the replay
+        stops at the face) and when the backstop net stopped a foul. None when
+        the ball has no flight path (it was never set up).
+
+        Read at setup alone, so it is the same whenever it is asked. A catch is
+        not in it: the replay follows the ball to where it was going.
+        """
+        if self.flight_path is None:
+            return None
+        net = getattr(self, "_foul_net_stop", None)
+        if self.outcome == "HOME RUN":
+            fence = park.OUT_OF_PARK
+        elif getattr(self, "_is_wall_candidate", False):
+            fence = park.OFF_THE_WALL
+        else:
+            fence = None
+        return batted_flight.BattedFlight(
+            path=self.flight_path,
+            launch_deg=self.launch_deg,
+            carry_ft=self._carry_ft,
+            flight_time_s=self.flight_time_s,
+            end_speed_ratio=self._flight_end_speed_ratio,
+            is_grounder=self.shape == "GROUNDER",
+            exit_velocity_mph=float(self.exit_velocity_mph or 0.0),
+            fence=fence,
+            net_s=(None if net is None else net[1] / (1000.0 * self.time_scale)),
+        )
 
     @property
     def distance_ft(self):

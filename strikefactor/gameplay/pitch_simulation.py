@@ -5,7 +5,7 @@ import pandas as pd
 import pygame
 import pygame.gfxdraw
 
-from strikefactor import outcomes
+from strikefactor import config, outcomes
 from strikefactor.engine import contact_audio
 from strikefactor.gameplay import bat_contact, bat_path, defense, spray
 from strikefactor.pitchers.pitcher import count_state as pitch_count_state
@@ -35,6 +35,7 @@ from strikefactor.config import ABS_BALL_RADIUS, ABS_ZONE, CHALLENGE_WINDOW_MS, 
 # into loading it twice.
 _umpire_model = None
 _umpire_model_lock = threading.Lock()
+SWING_CUTOFF_MS = 100  # before plate arrival
 
 
 def get_umpire_model():
@@ -167,6 +168,7 @@ class PitchSimulation:
         self.running = True
         self.game.first_pitch_thrown = True
         self.game.swing_started = 0
+        self.game.batter.end_swing()
         # New pitch started → previous-pitch challenge window closes.
         if hasattr(self.game, 'clear_pending_challenge'):
             self.game.clear_pending_challenge()
@@ -496,7 +498,7 @@ class PitchSimulation:
 
     def _handle_windup_phase(self, current_time):
         """Handle pitcher windup phase."""
-        self.game.batter.leg_kick(current_time, self.starttime + self.windup - 300)
+        self.game.batter.leg_kick(current_time, self.starttime + self.windup)
         self.game.field_renderer.draw_strikezone()
         self.game.field_renderer.draw_field(self.game.scoreKeeper.get_bases())
         self.game.flip_display()
@@ -532,7 +534,7 @@ class PitchSimulation:
                 setattr(self, command_keys[event.key], event.type == pygame.KEYDOWN)
                 continue
             if event.type == pygame.KEYDOWN:
-                if current_time < self.arrival_time - 100:
+                if current_time < self.arrival_time - SWING_CUTOFF_MS:
                     self._handle_swing_input(event, current_time)
 
         self._draw_batter(current_time)
@@ -550,6 +552,9 @@ class PitchSimulation:
 
     def _handle_swing_input(self, event, current_time):
         """Handle swing input from player."""
+        if event.key == pygame.K_s and self.game.game_mode == 'sandbox':
+            self.game.batter.preview_check(self.arrival_time)
+            return
         # Only the first contact/power keypress of a pitch registers a swing.
         # Later keypresses (the flight phase keeps draining events until
         # contact) must be ignored, otherwise they re-stamp swing_starttime /
@@ -634,7 +639,19 @@ class PitchSimulation:
         self.swing_timing_signed_ms = self._signed_timing_ms()
         self.swing_timing_diff_ms = abs(self.swing_timing_signed_ms)
 
-        self.game.swing_started = 1 if mousepos[1] > 500 else 2
+        # The batter swings at where the barrel is going, not at the cursor:
+        # `batter.py` picks the cut swing whose barrel meets the ball nearest
+        # there, and lands its contact sprite on `contact_time`.
+        self.game.batter.start_swing(self._barrel_screen_at_contact(), self.contact_time,
+                                     hit=self.contact is not None)
+        self.game.swing_started = 1
+
+    def _barrel_screen_at_contact(self):
+        """Where on screen the barrel meets the ball: the ball itself when
+        they meet, otherwise the sweet spot of the swing's contact pose."""
+        point = self.contact.ball_ft if self.contact is not None else self.bat_swing.contact_ft
+        x, y, _ = DEFAULT_CAMERA.project(*point)
+        return x, y
 
     def _signed_timing_ms(self):
         """How far off the swing was, in ms. Negative early, positive late.
@@ -689,10 +706,14 @@ class PitchSimulation:
 
     def _handle_contact_phase(self, current_time):
         """Handle contact evaluation phase."""
-        self._draw_batter(current_time)
+        # A slow display frame can skip the entire contact pose before
+        # the cut to fielding. Show it on the first resolved frame, with
+        # the marker at impact rather than the previous flight sample.
+        self._draw_batter(current_time if self.pitch_results_done else self.contact_time)
         self.game.field_renderer.draw_strikezone()
         self.game.field_renderer.draw_field(self.game.scoreKeeper.get_bases())
-        pygame.gfxdraw.aacircle(self.game.screen, int(self.game.ball[0]), int(self.game.ball[1]),
+        x, y = self._barrel_screen_at_contact() if self.contact else self.game.ball[:2]
+        pygame.gfxdraw.aacircle(self.game.screen, round(x), round(y),
                                self.game.fourseamballsize, (255,255,255))
         self.game.flip_display()
 
@@ -1226,7 +1247,7 @@ class PitchSimulation:
         self.game.balls += 1
         self.new_entry['ball'] = True
         if self.game.umpsound:
-            if self.game.ball[1] > 560:  # Below strike zone (ZONE_BOTTOM)
+            if self.game.ball[1] > config.ZONE_BOTTOM:  # Below strike zone
                 self.game.sound_manager.schedule_sound('ball_low', delay=450)
             else:
                 self.game.sound_manager.schedule_sound('ball', delay=450)
@@ -1327,15 +1348,13 @@ class PitchSimulation:
                 self.game._display_pitch_results("SWINGING STRIKE", self.pitchtype, self.speed_mph)
 
     def _draw_batter(self, current_time):
-        """Draw the batter in appropriate stance/swing."""
+        """Draw the batter: the take, or his swing once he has committed."""
+        release = self.starttime + self.windup
         if self.game.swing_started:
-            swing_start_time = getattr(self, 'swing_starttime', current_time)
-            if self.game.swing_started == 1:
-                self.game.batter.swing_start(current_time, swing_start_time)
-            else:
-                self.game.batter.high_swing_start(current_time, swing_start_time)
+            self.game.batter.draw_swing(current_time, release)
         else:
-            self.game.batter.leg_kick(current_time, self.starttime + self.windup - 300)
+            self.game.batter.leg_kick(current_time, release,
+                                      decision_ms=self.arrival_time - SWING_CUTOFF_MS)
 
     def _update_ball_position(self, current_time=None):
         """Update ball position using 3D Statcast trajectory + perspective projection."""

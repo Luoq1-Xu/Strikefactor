@@ -7,7 +7,7 @@ from datetime import datetime
 import pygame
 import pygame.gfxdraw
 
-from strikefactor import paths
+from strikefactor import config, paths
 from strikefactor.ui import gameday_theme as gdt
 from strikefactor.utils.io import atomic_write_json
 from strikefactor.utils.pitch_physics import DEFAULT_CAMERA
@@ -58,7 +58,7 @@ class FieldRenderer:
     ZONE_HIDDEN = 1
     ZONE_OUTLINE = 2
 
-    def __init__(self, screen, strikezone_rect=(565, 410, 130, 150)):
+    def __init__(self, screen, strikezone_rect=config.STRIKEZONE_RECT):
         """
         Initialize the field renderer.
 

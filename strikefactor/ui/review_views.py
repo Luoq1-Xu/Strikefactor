@@ -77,22 +77,46 @@ class PitchView:
         fit_surface(screen, source, rect)
 
 
+# How long the transport dwells on the swing's frame (contact, or the miss)
+# before the clip runs on, in wall-clock ms. Long enough to find the
+# crosshair, the ghost bat and the spray ray; Space during it stops there.
+CONTACT_HOLD_WALL_MS = 1000
+# Pitch ms over which the rest of the clip eases from the chosen slow motion up
+# to real time. At 1/12x a fly ball's five seconds would take a minute; the
+# swing is what the slow motion is for.
+FLIGHT_RAMP_MS = 200
+
+
 class SwingView:
     speeds = (1 / 12, 0.25, 1.0)
     speed_labels = ("1/12x", "0.25x", "1x")
     clock_label = "PITCH TIME · SWING WINDOW · 1x = REAL TIME"
+    flight_clock_label = "PITCH TIME · SWING + BALL OFF THE BAT · EASES TO 1x"
+    finish_clock_label = "PITCH TIME · SWING + FOLLOW-THROUGH · EASES TO 1x"
     step_ms = 5
 
     def __init__(self, game, record):
         self.renderer = SwingReplayOverlay(game)
         self.renderer.trigger(record=record.swing)
         duration = self.renderer.review_duration_ms()
-        self.playback = Playback(duration, speed=1 / 12)
-        self.events = [(0.0, "START"), (duration, "CONTACT" if record.swing.contact else "CLIP END")]
+        self.events = self.renderer.review_events()
+        if self.renderer.has_tail:
+            frame = self.renderer.contact_ms()
+            self.playback = Playback(duration, speed=1 / 12,
+                                     hold_at_ms=frame, hold_wall_ms=CONTACT_HOLD_WALL_MS,
+                                     ramp_at_ms=frame, ramp_ms=FLIGHT_RAMP_MS)
+            self.clock_label = (self.flight_clock_label if self.renderer.has_flight
+                                else self.finish_clock_label)
+        else:
+            self.playback = Playback(duration, speed=1 / 12)
 
     @property
     def camera(self):
         return self.renderer.camera
+
+    @property
+    def camera_name(self):
+        return self.renderer.camera_name
 
     def toggle_camera(self):
         self.renderer.toggle_camera()

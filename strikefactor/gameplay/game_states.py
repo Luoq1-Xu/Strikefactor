@@ -992,7 +992,7 @@ class SandboxGameplayState(GameState):
     # FIXED AIM pins every pitch to one spot the player places. The spot is
     # in feet at the plate (world frame, +x toward third), so it stays put
     # when the batter switches sides. The area runs 1.5 ft past each edge of
-    # the 17 in plate and from the dirt to well over the zone (1.5-3.5 ft),
+    # the 17 in plate and from the dirt to well over the zone (1.67-3.30 ft),
     # which covers the chase and waste spots as well as the zone.
     AIM_X_LIMIT_FT = 0.708 + 1.5
     AIM_Z_RANGE_FT = (0.5, 5.0)
