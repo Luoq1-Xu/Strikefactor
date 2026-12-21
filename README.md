@@ -177,6 +177,9 @@ See [docs/unified-review.md](docs/unified-review.md) for the data and playback c
 
 ### Gameplay Options
 - Strikezone visibility toggle
+- **Pitch Location**: On (default) or Off. Off removes the ring that marks where
+  the pitch crossed the plate, so the ball leaves no trace once it arrives and
+  only an ABS challenge reveals where it was.
 - Batter handedness (Right/Left)
 - **Baserunning**: Auto (default) or Manual. In Manual, runners take at most one
   automatic base; every further base needs **G**. The field shows the current

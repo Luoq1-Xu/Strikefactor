@@ -1183,8 +1183,11 @@ class PitchSimulation:
         self._draw_batter(current_time)
         self.game.field_renderer.draw_strikezone()
         self.game.field_renderer.draw_field(self.game.scoreKeeper.get_bases())
-        pygame.gfxdraw.aacircle(self.game.screen, int(self.game.ball[0]), int(self.game.ball[1]),
-                               self.game.fourseamballsize, (255,255,255))
+        # With PITCH LOCATION off the ball is gone the moment it arrives, as
+        # it is between pitches (game_states.draw_pitch_location).
+        if self.game.settings_manager.get_setting("show_pitch_location"):
+            pygame.gfxdraw.aacircle(self.game.screen, int(self.game.ball[0]), int(self.game.ball[1]),
+                                   self.game.fourseamballsize, (255,255,255))
         self.game.flip_display()
 
         if not self.pitch_results_done:

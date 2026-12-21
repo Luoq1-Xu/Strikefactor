@@ -21,6 +21,23 @@ from strikefactor.ui.widgets import Button, ButtonGroup
 from strikefactor.utils.pitch_physics import DEFAULT_CAMERA
 
 
+def draw_pitch_location(game, screen):
+    """The white ring where the last pitch ended, between pitches.
+
+    The PITCH LOCATION setting hides it. The ball then leaves no trace once it
+    reaches the plate, so a close take is judged from the flight alone and the
+    ABS review is the only thing that shows where it crossed.
+    `PitchSimulation._handle_follow_through_phase` hides it the same way for
+    the moments right after the pitch arrives.
+    """
+    if not game.first_pitch_thrown:
+        return
+    if not game.settings_manager.get_setting("show_pitch_location"):
+        return
+    pygame.gfxdraw.aacircle(screen, int(game.ball[0]), int(game.ball[1]),
+                            game.fourseamballsize, (255, 255, 255))
+
+
 class GameState(ABC):
     """Abstract base class for all game states."""
     
@@ -169,6 +186,7 @@ class MenuState(GameState):
     _SETTINGS_ACTIONS = {
         'toggle_strikezone': 'toggle_strikezone_setting',
         'toggle_abs': 'toggle_abs_setting',
+        'toggle_pitch_location': 'toggle_pitch_location_setting',
         'toggle_foul_animation': 'toggle_foul_animation_setting',
         'cycle_defense_strength': 'cycle_defense_strength',
         'cycle_baserunning_mode': 'cycle_baserunning_mode',
@@ -429,12 +447,7 @@ class GameplayState(GameState):
         self.game.field_renderer.draw_field(self.game.scoreKeeper.get_bases())
         self.game.batter.draw_stance(1)
 
-        # Draw current ball position
-        if self.game.first_pitch_thrown:
-            pygame.gfxdraw.aacircle(
-                screen, int(self.game.ball[0]), int(self.game.ball[1]),
-                self.game.fourseamballsize, (255, 255, 255)
-            )
+        draw_pitch_location(self.game, screen)
 
         # Show HOT STREAK indicator in gameday mode
         if (self.game.in_gameday_mode and self.game.gameday_manager
@@ -856,12 +869,7 @@ class InningEndState(GameState):
         self.game.field_renderer.draw_field(self.game.scoreKeeper.get_bases())
         self.game.batter.draw_stance(1)
 
-        # Draw current ball position (final position)
-        if self.game.first_pitch_thrown:
-            pygame.gfxdraw.aacircle(
-                screen, int(self.game.ball[0]), int(self.game.ball[1]),
-                self.game.fourseamballsize, (255, 255, 255)
-            )
+        draw_pitch_location(self.game, screen)
 
         if self._celebration_active:
             t = self._celebration_t()
@@ -1237,12 +1245,7 @@ class SandboxGameplayState(GameState):
         self.game.field_renderer.draw_field(self.game.scoreKeeper.get_bases())
         self.game.batter.draw_stance(1)
 
-        # Draw current ball position
-        if self.game.first_pitch_thrown:
-            pygame.gfxdraw.aacircle(
-                screen, int(self.game.ball[0]), int(self.game.ball[1]),
-                self.game.fourseamballsize, (255, 255, 255)
-            )
+        draw_pitch_location(self.game, screen)
 
         # Reuse the gameplay state's prompt drawer for the ABS challenge hint.
         if self.game._challenge_window_active() and not self.game.abs_overlay.is_active():
