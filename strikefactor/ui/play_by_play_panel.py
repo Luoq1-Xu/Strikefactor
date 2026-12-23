@@ -25,8 +25,8 @@ _WALKS = {'WALK', 'HIT BY PITCH', 'HBP', 'BB'}
 _FILTERS = [
     ('ALL', lambda p: True),
     ('SCORING', lambda p: p['runs'] > 0),
-    ('YOU', lambda p: not p['is_top']),
-    ('OPP', lambda p: p['is_top']),
+    ('YOU', lambda p: not p['opponent']),
+    ('OPP', lambda p: p['opponent']),
 ]
 
 
@@ -87,11 +87,12 @@ class PlayByPlayPanel:
             result = outcomes.play_display_name(result, entry.get('double_play', False),
                                                 entry.get('fielding_sequence', ()))
             is_top = bool(entry.get('is_top'))
+            opponent = outcomes.opponent_batted(entry)
             inning = entry.get('inning', 0)
             runs = int(entry.get('runs_scored', 0) or 0)
             is_visit = result.startswith('MOUND VISIT') or result.startswith('PITCHING CHANGE')
 
-            if is_top:
+            if opponent:
                 opponent_score += runs
             else:
                 player_score += runs
@@ -104,13 +105,14 @@ class PlayByPlayPanel:
                 half_counts[key] = half_counts.get(key, 0) + 1
                 order = half_counts[key]
 
-            batter = entry.get('batter_name') or ('Opponent' if is_top else 'Player')
+            batter = entry.get('batter_name') or ('Opponent' if opponent else 'Player')
             if batter.strip().lower() == 'player':
                 batter = 'YOU'
 
             self._plays.append({
                 'inning': inning,
                 'is_top': is_top,
+                'opponent': opponent,
                 'batter': batter,
                 'pitcher': (entry.get('pitcher_name') or '?').upper(),
                 'result': result,
@@ -141,6 +143,7 @@ class PlayByPlayPanel:
                     'kind': 'half',
                     'inning': play['inning'],
                     'is_top': play['is_top'],
+                    'opponent': play['opponent'],
                     'runs': self._half_runs.get(key, 0),
                     'first': not self._rows,
                 })
@@ -322,7 +325,7 @@ class PlayByPlayPanel:
         pygame.draw.polygon(screen, gdt.FG, points)
 
         half = "TOP" if row['is_top'] else "BOT"
-        side = "OPPONENT BATTING" if row['is_top'] else "YOU BATTING"
+        side = "OPPONENT BATTING" if row['opponent'] else "YOU BATTING"
         ty_text = band.centery - f['small'].get_height() // 2
         gdt.blit_text(screen, f"{half} {row['inning']}", f['small'],
                       (cols['x0'] + 20, ty_text), gdt.FG)

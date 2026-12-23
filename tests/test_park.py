@@ -223,6 +223,25 @@ def test_a_gameday_game_keeps_its_park_through_a_save():
         "a game saved before there was a choice")
 
 
+@pytest.mark.parametrize("key", park.PARKS)
+def test_the_opponent_bats_in_the_same_park(key):
+    """Its half-innings are drawn from a table with no wall in it, so what the
+    walls do to a hit is a factor on the table: more or fewer hits out of the
+    fly outs, and never a different number of strikeouts or walks."""
+    base = GameDayManager.BASE_OPPONENT_OUTCOMES
+    probs = GameDayManager(ballpark=key)._park_outcomes()
+    assert set(probs) == set(base)
+    assert sum(probs.values()) == pytest.approx(sum(base.values()))
+    assert min(probs.values()) > 0
+    for same in ("STRIKEOUT", "WALK", "GROUNDOUT"):
+        assert probs[same] == base[same]
+    if key == "neutral":
+        assert probs == base
+    else:
+        assert probs["HOME RUN"] > base["HOME RUN"] * 1.3
+        assert probs["TRIPLE"] < base["TRIPLE"]
+
+
 def test_a_session_is_played_where_the_setting_or_the_game_says():
     game = SimpleNamespace(
         settings_manager=SimpleNamespace(get_ballpark=lambda: "fenway"),

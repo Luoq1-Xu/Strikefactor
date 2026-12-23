@@ -37,7 +37,9 @@ def _gameday_setup(resume):
 
 
 def _transition(phase):
-    state = gs.GameDayTransitionState(_game())
+    game = _game()
+    game.gameday_manager = SimpleNamespace(is_top_inning=False)
+    state = gs.GameDayTransitionState(game)
     state.phase = phase
     return state
 
@@ -107,6 +109,7 @@ SCREENS = {
     'key_bindings': lambda: KeyBindingsPanel().footer_buttons(),
     'gameday_setup': lambda: _gameday_setup(False).buttons(),
     'gameday_setup_with_resume': lambda: _gameday_setup(True).buttons(),
+    'gameday_leadoff': lambda: _transition("LEADOFF").buttons(),
     'gameday_between_innings': lambda: _transition("SHOW_SCORE").buttons(),
     'gameday_opponent_half': lambda: _transition("SIMULATING").buttons(),
     'gameday_final': lambda: _transition("FINAL").buttons(),
@@ -182,6 +185,7 @@ class _RecordingGame:
     def __init__(self):
         self.calls = []
         self.pitcher_manager = None
+        self.settings_manager = SettingsManager()
         self.banner = _game().banner
 
     def __getattr__(self, name):
@@ -354,6 +358,7 @@ def test_gameday_s_exits_lead_to_the_main_menu_and_its_own_setup():
     assert game.calls == [('return_to_mode_select',)]
 
     game = _RecordingGame()
+    game.gameday_manager = SimpleNamespace(is_top_inning=False)
     _press(_transition_on(game, "SHOW_SCORE"), 'gameday_main_menu')
     assert game.calls == [('return_to_mode_select',)]
 
@@ -441,11 +446,13 @@ def test_up_and_down_and_their_buttons_step_the_ballpark():
     select.ballpark.settings.set_setting('ballpark', parks[0])
 
 
-def test_every_ballpark_is_drawn_inside_its_column():
+@pytest.mark.parametrize('show_side', [False, True])
+def test_every_ballpark_is_drawn_inside_its_column(show_side):
     """Nothing of any park's outline, name or distances runs over the edge of
     the page or into the card's arrow."""
     from strikefactor.ui import ballpark_picker
-    select = _select()
+    select = PitcherSelect(None, SettingsManager(), header="=== TEST ===",
+                           subtitle="", show_side=show_side)
     fonts = gdt.load_fonts()
     for key in SettingsManager.BALLPARKS:
         select.ballpark.settings.set_setting('ballpark', key)
@@ -453,8 +460,9 @@ def test_every_ballpark_is_drawn_inside_its_column():
         select.ballpark.render(surface, fonts)
         drawn = surface.get_bounding_rect()
         assert ballpark_picker.RECT.contains(drawn), (key, drawn)
-        up, down = (b.rect for b in select.ballpark.buttons())
-        assert drawn.top > up.bottom and drawn.bottom < down.top, (key, drawn)
+        up, down, *sides = (b.rect for b in select.ballpark.buttons())
+        floor = min([down.top] + [side.top for side in sides])
+        assert drawn.top > up.bottom and drawn.bottom < floor, (key, drawn)
     select.ballpark.settings.set_setting('ballpark', 'neutral')
 
 
@@ -486,6 +494,7 @@ def test_resume_is_offered_only_when_a_game_is_waiting():
 
 
 @pytest.mark.parametrize('phase,primary', [
+    ("LEADOFF", 'start_batting'),
     ("SHOW_SCORE", 'next_inning'),
     ("SIMULATING", 'start_batting'),
     ("FINAL", 'final_menu'),
@@ -494,6 +503,26 @@ def test_each_phase_has_one_primary_button_and_the_game_log(phase, primary):
     buttons = _transition(phase).buttons()
     assert [b.action for b in buttons if b.style == 'primary'] == [primary]
     assert 'view_game_log' in {b.action for b in buttons}
+
+
+def test_home_or_away_is_chosen_under_the_park_in_gameday_only():
+    select = PitcherSelect(None, SettingsManager(), header="=== TEST ===",
+                           subtitle="", show_side=True)
+
+    def sides():
+        return {b.action: b for b in select.buttons()
+                if b.action.startswith('side_')}
+
+    assert [b.selected for b in sides().values()] == [True, False], "home first"
+    for side in ('away', 'home'):
+        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1,
+                                   pos=sides()[f'side_{side}'].rect.center)
+        assert select.handle_event(click) is None, "the screen's own button"
+        assert SettingsManager().get_gameday_side() == side, "saved"
+        assert [a for a, b in sides().items() if b.selected] == [f'side_{side}']
+    assert not [b for b in _select().buttons() if b.action.startswith('side_')]
+    assert [b for b in _gameday_setup(False).buttons()
+            if b.action.startswith('side_')]
 
 
 def test_a_finished_game_offers_no_way_to_abandon_it():

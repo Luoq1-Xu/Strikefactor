@@ -152,6 +152,7 @@ class SettingsManager:
             "hud_mode": "legacy",        # "legacy" | "broadcast" | "minimal"
             "defense_strength": "league", # How good the defense behind the pitcher is
             "ballpark": "neutral",       # Which outfield wall is out there
+            "gameday_side": "home",      # "home" | "away": who bats last in GameDay
             "baserunning_mode": "auto",
         }
         self.current_settings = self.load_settings()
@@ -341,6 +342,11 @@ class SettingsManager:
         key = self.BALLPARKS[(idx + step) % len(self.BALLPARKS)]
         self.set_setting("ballpark", key)
         return key
+
+    def get_gameday_side(self) -> str:
+        """'home' or 'away' for the next GameDay game, home if invalid."""
+        side = self.get_setting("gameday_side")
+        return side if side in ("home", "away") else "home"
 
     def get_hud_mode(self) -> str:
         """Return the current HUD mode, defaulting to legacy if invalid."""

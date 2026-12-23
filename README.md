@@ -53,8 +53,8 @@ Face a single inning of continuous at-bats against your selected pitcher, or sta
 
 ### GameDay Mode
 Full 9-inning baseball simulation featuring:
-- Player batting in bottom innings
-- Simulated opponent at-bats in top innings with a 9-batter lineup
+- Play at home and bat last, or away and bat first, where the opponent can walk it off
+- Simulated opponent at-bats with a 9-batter lineup, in the same ballpark as yours
 - Starting pitcher with reliever substitutions based on pitch count, innings pitched, and runs allowed
 - Pitcher fatigue system that increases hit probability from pitch 50 onward
 - Momentum bonuses for consecutive hits (up to +8%)
@@ -90,7 +90,7 @@ The outfield wall decides home runs, balls off the wall and how far a fielder ca
 | Oracle Park | 339 | 391 | 309 | A 24 ft wall in right and 415 ft in Triples Alley |
 | Daikin Park | 315 | 409 | 326 | The Crawford Boxes, close behind a 19 ft wall in left |
 
-The real parks are shorter down the lines than the neutral one and give up more home runs. The park you pick is kept for every mode until you change it; a GameDay game finishes in the park it started in.
+The real parks are shorter down the lines than the neutral one and give up more home runs. The park you pick is kept for every mode until you change it; a GameDay game finishes in the park it started in. In GameDay the park affects the opponent's hitting too.
 
 ## ⚾ Pitchers
 

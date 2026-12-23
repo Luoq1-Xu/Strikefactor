@@ -103,6 +103,11 @@ class Park:
     ellipse. `heights` is the fence's height in sections, `(bearing it starts
     at, feet)` in the same order, each running to where the next one starts.
 
+    `factors` is how many singles, doubles, triples and home runs the same
+    batted balls make here for each one in the neutral park, measured by
+    `tools.park_factors`. Only GameDay's simulated half-innings read it: the
+    balls on the field meet the wall itself.
+
     Outside the poles the wall is carried on at the pole's own distance. Only
     a ball that curves around a pole, or a foul home run, ever asks.
     """
@@ -111,6 +116,7 @@ class Park:
     name: str
     wall: tuple = ()
     heights: tuple = ((45.0, FENCE_HEIGHT_FT),)
+    factors: tuple = (1.0, 1.0, 1.0, 1.0)
 
     @cached_property
     def _bearings(self):
@@ -202,7 +208,8 @@ FENWAY = Park(
           (76.3, 387), (79, 420), (84, 402), (90, 390), (99, 379), (135, 310)),
     # The low rail in right, the bullpens, centre, and the Green Monster.
     heights=((45, 5.0), (56, 3.5), (66, 5.25), (79, 8.75), (84, 17.0),
-             (99, 37.2)))
+             (99, 37.2)),
+    factors=(1.04, 1.14, 0.68, 1.58))
 
 YANKEE = Park(
     "yankee", "Yankee Stadium",
@@ -210,7 +217,8 @@ YANKEE = Park(
     wall=((45, 314), (48, 322), (55, 331), (62, 340), (68, 353), (78, 385),
           (84, 402), (90, 408), (98, 407), (104, 399), (110, 386), (118, 366),
           (126, 351), (131, 336), (135, 318)),
-    heights=((45, 8.0), (104, 8.4)))
+    heights=((45, 8.0), (104, 8.4)),
+    factors=(0.97, 0.78, 0.26, 1.82))
 
 DODGER = Park(
     "dodger", "Dodger Stadium",
@@ -219,7 +227,8 @@ DODGER = Park(
           (86, 394), (90, 395), (94, 394), (101, 387), (111, 375), (118, 368),
           (125, 365), (130, 354), (135, 330)),
     # The low rail in each corner.
-    heights=((45, 4.0), (52, 8.0), (128, 4.0)))
+    heights=((45, 4.0), (52, 8.0), (128, 4.0)),
+    factors=(0.98, 0.76, 0.38, 1.79))
 
 ORACLE = Park(
     "oracle", "Oracle Park",
@@ -228,7 +237,8 @@ ORACLE = Park(
           (80, 401), (90, 391), (99, 399), (106, 380), (113, 364), (121, 354),
           (130, 350), (135, 339)),
     # The brick wall over the cove, the archway end of it, and centre.
-    heights=((45, 24.0), (64, 20.0), (71, 10.0), (95, 7.0), (106, 8.0)))
+    heights=((45, 24.0), (64, 20.0), (71, 10.0), (95, 7.0), (106, 8.0)),
+    factors=(1.00, 0.83, 0.38, 1.54))
 
 DAIKIN = Park(
     "daikin", "Daikin Park",
@@ -236,7 +246,8 @@ DAIKIN = Park(
     wall=((45, 326), (50, 328), (56, 337), (63, 352), (69, 370), (79, 408),
           (90, 409), (98, 399), (109, 366), (113.5, 357), (115.5, 332),
           (120, 325), (127, 318), (135, 315)),
-    heights=((45, 7.0), (63, 10.0), (104, 25.0), (113.5, 19.0)))
+    heights=((45, 7.0), (63, 10.0), (104, 25.0), (113.5, 19.0)),
+    factors=(1.00, 0.85, 0.68, 1.76))
 
 PARKS = {p.key: p for p in (NEUTRAL, FENWAY, YANKEE, DODGER, ORACLE, DAIKIN)}
 

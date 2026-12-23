@@ -879,6 +879,7 @@ class Game:
             difficulty=difficulty,
             starter_name=starter_name,
             ballpark=self.settings_manager.get_ballpark(),
+            player_is_home=self.settings_manager.get_gameday_side() == "home",
         )
         self.in_gameday_mode = True
 

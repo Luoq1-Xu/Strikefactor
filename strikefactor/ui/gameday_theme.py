@@ -313,9 +313,12 @@ def draw_linescore_from_arrays(screen, x, y, fonts,
                                opp_hits=0, plr_hits=0,
                                opp_errors=0, plr_errors=0,
                                opp_label="OPPONENT", plr_label="YOU",
-                               current_inning=None,
+                               current_inning=None, player_first=False,
                                screen_w=SCREEN_W, margin_x=MARGIN_X):
     """Draw an inning-by-inning linescore from explicit run arrays.
+
+    The visitors are the top row: the opponent, or with ``player_first`` the
+    player, on the road.
 
     Works for both the live manager (via get_box_score_lines) and a stored
     history row (its ``*_inning_scores`` arrays). Auto-expands for extras.
@@ -350,12 +353,13 @@ def draw_linescore_from_arrays(screen, x, y, fonts,
     sep_y = header_y + 22
     pygame.draw.line(screen, DIVIDER, (x, sep_y), (x + table_w, sep_y), 1)
 
-    opp_y = sep_y + 8
+    top_y = sep_y + 8
+    opp_y, plr_y = ((top_y + row_h, top_y) if player_first
+                    else (top_y, top_y + row_h))
     _draw_linescore_row(screen, fonts, opp_label, opp_runs, opp_total,
                         opp_hits, opp_errors, x, opp_y, team_w, inn_w, tot_w,
                         table_w, highlight=False)
-    plr_y = opp_y + row_h
     _draw_linescore_row(screen, fonts, plr_label, plr_runs, plr_total,
                         plr_hits, plr_errors, x, plr_y, team_w, inn_w, tot_w,
                         table_w, highlight=True)
-    return plr_y + row_h
+    return top_y + 2 * row_h

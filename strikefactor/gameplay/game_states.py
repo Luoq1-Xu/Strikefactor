@@ -11,6 +11,7 @@ import pygame
 import pygame.gfxdraw
 
 from strikefactor import outcomes, paths
+from strikefactor.gameplay import park
 from strikefactor.gameplay.gameday_manager import GameDayManager, get_pitcher_attrs
 from strikefactor.ui import gameday_theme as gdt
 from strikefactor.ui.pitcher_select import PitcherSelect
@@ -1322,6 +1323,7 @@ class GameDayState(GameState):
             subtitle="9 INN · CHOOSE YOUR OPPONENT",
             extras=self._extra_buttons,
             show_record=True,
+            show_side=True,
         )
         self.carousel = self.select.carousel
 
@@ -1397,6 +1399,7 @@ class GameDayTransitionState(GameState):
 
     # The primary button is the phase: (action id, label).
     _PRIMARY = {
+        "LEADOFF": ('start_batting', "STEP IN  >"),
         "SHOW_SCORE": ('next_inning', "NEXT INNING  >"),
         "SIMULATING": ('start_batting', "STEP IN  >"),
         "FINAL": ('final_menu', "NEXT GAME  >"),
@@ -1411,7 +1414,7 @@ class GameDayTransitionState(GameState):
 
     def __init__(self, game):
         super().__init__(game)
-        self.phase = "SHOW_SCORE"  # Phases: SHOW_SCORE, SIMULATING, FINAL
+        self.phase = "SHOW_SCORE"  # Phases: LEADOFF, SHOW_SCORE, SIMULATING, FINAL
         self.simulation_complete = False
         self.opponent_events = []
         self._buttons = ButtonGroup()
@@ -1426,6 +1429,8 @@ class GameDayTransitionState(GameState):
         """The buttons this phase has. The game is over on the final screen,
         so there is nothing left there to walk away from."""
         action, label = self._PRIMARY[self.phase]
+        if self.phase == "SHOW_SCORE" and self.game.gameday_manager.is_top_inning:
+            label = "NEXT HALF  >"      # the home team still has this inning
         out = [
             Button(action, label, pygame.Rect(self._BTN_PRIMARY_RECT),
                    style='primary'),
@@ -1464,16 +1469,19 @@ class GameDayTransitionState(GameState):
         resume_phase = self.game._resuming_gameday_phase
         self.game._resuming_gameday_phase = None
 
-        if resume_phase in ("SHOW_SCORE", "SIMULATING"):
+        if resume_phase in ("LEADOFF", "SHOW_SCORE", "SIMULATING"):
             self.phase = resume_phase
         elif gameday_mgr.game_over or gameday_mgr.is_walkoff:
             # Game is decided (regulation, extras, or walk-off)
             self.phase = "FINAL"
             self._save_result_once()
-        elif gameday_mgr.is_top_inning:
-            # Top of inning - opponent bats first, so simulate now
+        elif gameday_mgr.opponent_batting:
+            # The opponent is up, so simulate now
             self.phase = "SIMULATING"
             self._simulate_opponent_half_inning()
+        elif not gameday_mgr.event_log:
+            # A road game nobody has batted in yet: the player leads off.
+            self.phase = "LEADOFF"
         else:
             # Skip the player's bottom half whenever the home team already
             # leads going into it (regular 9th *or* any extra inning).
@@ -1481,13 +1489,14 @@ class GameDayTransitionState(GameState):
                 len(gameday_mgr.player_inning_scores) >= gameday_mgr.current_inning
             )
             if (gameday_mgr.current_inning >= 9
+                    and not gameday_mgr.is_top_inning
                     and not player_already_batted
                     and gameday_mgr.player_score > gameday_mgr.opponent_score):
                 self.phase = "FINAL"
                 gameday_mgr.game_over = True
                 self._save_result_once()
             else:
-                # Bottom of inning just ended - show score before next inning
+                # The player's half just ended - show score before the next
                 self.phase = "SHOW_SCORE"
 
                 # Check for opponent pitcher substitution (player was batting against opponent pitcher)
@@ -1600,6 +1609,13 @@ class GameDayTransitionState(GameState):
             self.opponent_events.append(f"{gameday_mgr.get_current_batter_name()}: {outcome}" +
                                        (f" ({runs_scored} run{'s' if runs_scored != 1 else ''})" if runs_scored > 0 else ""))
 
+            # On the road they bat last, and can win it in the middle of one.
+            if gameday_mgr.check_walkoff():
+                self.phase = "FINAL"
+                self._save_result_once()
+                self.simulation_complete = True
+                return
+
             # Relief check after each batter
             if (gameday_mgr.current_outs < 3
                     and gameday_mgr.should_consider_player_relief_pitcher()):
@@ -1666,19 +1682,14 @@ class GameDayTransitionState(GameState):
             return
 
         # Check if we need to simulate opponent or start player batting
-        if self.game.gameday_manager.is_top_inning:
-            # Top of new inning - simulate opponent first
+        if self.game.gameday_manager.opponent_batting:
             self.phase = "SIMULATING"
             self._simulate_opponent_half_inning()
         else:
-            # Bottom of inning - player bats
             self._start_player_batting()
 
     def _start_player_batting(self):
         """Start the player's batting half-inning."""
-        # At this point, end_half_inning() should have been called after opponent simulation
-        # so is_top_inning should be False (player's turn)
-
         # Reset for new half-inning
         self.game.game_stats.reset_game_stats()
         self.game.scoreKeeper.reset()
@@ -1852,8 +1863,8 @@ class GameDayTransitionState(GameState):
         mgr = self.game.gameday_manager
         ab = h = hr = rbi = bb = so = 0
         for event in mgr.event_log:
-            if event.is_top:
-                continue  # Opponent's at-bat
+            if event.opponent_batting:
+                continue
             if event.result in self._HIT_RESULTS:
                 ab += 1
                 h += 1
@@ -1883,7 +1894,7 @@ class GameDayTransitionState(GameState):
         out = []
         ordinals = {1: '1ST', 2: '2ND', 3: '3RD'}
         for event in mgr.event_log:
-            if event.is_top:
+            if event.opponent_batting:
                 continue
             if event.result not in ('DOUBLE', 'TRIPLE', 'HOME RUN'):
                 continue
@@ -1906,14 +1917,14 @@ class GameDayTransitionState(GameState):
         plr_hits = sum(ps.hits_allowed for ps in gm.get_opponent_pitcher_stats())
         opp_hits = sum(ps.hits_allowed for ps in gm.get_player_pitcher_stats())
         plr_errors, opp_errors = gm.error_totals(
-            (event.result, event.is_top) for event in gm.event_log)
+            (event.result, event.opponent_batting) for event in gm.event_log)
         return gdt.draw_linescore_from_arrays(
             screen, x, y, self._ensure_fonts(),
             box['opponent'], box['player'],
             box['opponent_total'], box['player_total'],
             opp_hits=opp_hits, plr_hits=plr_hits,
             opp_errors=opp_errors, plr_errors=plr_errors,
-            current_inning=current_inning)
+            current_inning=current_inning, player_first=not gm.player_is_home)
 
     # ---- Stat grid (YOUR LINE) ----------------------------------
 
@@ -2014,7 +2025,8 @@ class GameDayTransitionState(GameState):
         winner = gm.get_winner()
         innings = max(9, gm.current_inning)
         if gm.is_walkoff:
-            return f"WALK-OFF · {innings} INN · GAMEDAY", "WALK-OFF!"
+            return (f"WALK-OFF · {innings} INN · GAMEDAY",
+                    "WALK-OFF!" if winner == gm.player_name else "WALKED OFF.")
         if winner == "Player":
             return f"WIN · {innings} INN · GAMEDAY", "YOU TOOK IT."
         if winner == "Opponent":
@@ -2076,6 +2088,8 @@ class GameDayTransitionState(GameState):
 
         if self.phase == "SIMULATING":
             header = "=== OPPONENT BATTING · GAMEDAY ==="
+        elif self.phase == "LEADOFF":
+            header = "=== FIRST PITCH · GAMEDAY ==="
         else:
             header = "=== BETWEEN INNINGS · GAMEDAY ==="
         self._draw_top_chrome(screen, header)
@@ -2087,11 +2101,7 @@ class GameDayTransitionState(GameState):
                         (self._MARGIN_X, 64), self._DIM)
 
         # Big inning text on the left
-        if gm.is_top_inning:
-            head = f"INNING {gm.current_inning}"
-        else:
-            head = f"INNING {gm.current_inning}"
-        self._blit_text(screen, head, f['huge'],
+        self._blit_text(screen, f"INNING {gm.current_inning}", f['huge'],
                         (self._MARGIN_X, 84), self._FG)
 
         # Score on the right
@@ -2496,15 +2506,14 @@ class GameDayHistoryState(_GameDayListState):
 
         rows = GameDayHistoryState._query_pitch_db(
             """
-            SELECT is_hit, is_top_inning
+            SELECT is_hit
             FROM pitches
             WHERE game_id = ? AND session_id = ? AND is_hit = 1
             """,
             (game_id, session_id),
         )
-        player_hits = sum(1 for row in rows if not row['is_top_inning'])
-        opponent_hits = sum(1 for row in rows if row['is_top_inning'])
-        return player_hits, opponent_hits
+        # Only the pitches the player faced are in there.
+        return len(rows), 0
 
     @staticmethod
     def _play_log_from_game(item):
@@ -2543,7 +2552,9 @@ class GameDayHistoryState(_GameDayListState):
                 'play_index': index,
                 'inning': row['inning'],
                 'is_top': bool(row['is_top_inning']),
-                'batter_name': 'Opponent' if row['is_top_inning'] else 'Player',
+                # Only the pitches the player faced are in there.
+                'opponent_batting': False,
+                'batter_name': 'Player',
                 'pitcher_name': row['pitcher_name'] or 'Unknown pitcher',
                 'result': row['final_outcome'] or 'UNKNOWN',
                 'runs_scored': int(row['runs_scored_on_pitch'] or 0),
@@ -2566,7 +2577,7 @@ class GameDayHistoryState(_GameDayListState):
             result = str(entry.get('result') or '').replace('_', ' ').upper()
             if result.startswith('MOUND VISIT') or result.startswith('PITCHING CHANGE'):
                 continue
-            s = stats['opp' if entry.get('is_top') else 'you']
+            s = stats['opp' if outcomes.opponent_batted(entry) else 'you']
             s['ab'] += 1
             if result in hits:
                 if result in xbh:
@@ -2707,12 +2718,17 @@ class GameDayHistoryState(_GameDayListState):
 
         diff = (game.get('difficulty') or '').upper()
         starter = (game.get('opponent_starter') or '?').upper()
-        gdt.blit_text(screen, f"{diff}   ·   OPPONENT STARTER: {starter}",
+        where = ''
+        if 'player_is_home' in game:        # older games were not asked
+            ballpark = park.PARKS.get(game.get('ballpark'), park.NEUTRAL)
+            side = "HOME" if game['player_is_home'] else "AWAY"
+            where = f"   ·   {side}, {ballpark.name.upper()}"
+        gdt.blit_text(screen, f"{diff}   ·   OPPONENT STARTER: {starter}{where}",
                       f['small'], (gdt.MARGIN_X, 146), gdt.DIM)
 
         player_hits, opponent_hits = self._detail_hits
         player_errors, opponent_errors = GameDayManager.error_totals(
-            (play.get('result'), play.get('is_top'))
+            (play.get('result'), outcomes.opponent_batted(play))
             for play in self._detail_plays or [])
 
         opp = game.get('opponent_inning_scores', []) or []
@@ -2725,6 +2741,7 @@ class GameDayHistoryState(_GameDayListState):
             screen, gdt.MARGIN_X, 178, f, opp, plr, sum(opp), sum(plr),
             opp_hits=opponent_hits, plr_hits=player_hits,
             opp_errors=opponent_errors, plr_errors=player_errors,
+            player_first=not game.get('player_is_home', True),
         )
 
         if self._detail_plays:

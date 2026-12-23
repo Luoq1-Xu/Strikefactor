@@ -168,3 +168,13 @@ COLORS = {
 OUT_COLOR = (119, 86, 179)
 HIT_COLOR = (71, 204, 252)
 ERROR_COLOR = COLORS[REACHED_ON_ERROR]
+
+
+def opponent_batted(play):
+    """Whether a stored play (`GameEvent.to_dict`) was the opponent's at-bat.
+
+    Which half it was does not say: the player bats in the top on the road.
+    A play from before road games says only the half, and then the top was
+    always the opponent's.
+    """
+    return bool(play.get('opponent_batting', play.get('is_top')))

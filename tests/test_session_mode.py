@@ -119,6 +119,7 @@ def test_a_challenge_left_open_does_not_follow_the_player_into_the_next_half():
         autosave_gameday_session=lambda phase: None,
         gameday_manager=SimpleNamespace(
             game_over=False, is_walkoff=False, is_top_inning=False,
+            opponent_batting=False, event_log=['the half just ended'],
             current_inning=3, player_inning_scores=[0, 0], player_score=0,
             opponent_score=0, session_uuid='s',
             should_consider_relief_pitcher=lambda: False),

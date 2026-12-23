@@ -15,6 +15,7 @@ from typing import Dict, List, Optional, Tuple
 # keep working.
 from strikefactor import outcomes, paths
 from strikefactor.config import ALL_PITCHERS, get_path
+from strikefactor.gameplay import park
 from strikefactor.helpers import ScoreKeeper
 from strikefactor.utils.io import atomic_write_json
 
@@ -84,9 +85,14 @@ class GameEvent:
                  pitcher_name: str, result: str, runs_scored: int = 0,
                  rbi: Optional[int] = None, sacrifice_fly: bool = False,
                  running_outs: int = 0, batter_on_throw_base: Optional[int] = None,
-                 double_play: bool = False, fielding_sequence: tuple = ()):
+                 double_play: bool = False, fielding_sequence: tuple = (),
+                 opponent_batting: Optional[bool] = None):
         self.inning = inning
-        self.is_top = is_top  # Top = opponent batting, Bottom = player batting
+        self.is_top = is_top
+        # Whose at-bat it was, which the half alone does not say: the visitors
+        # bat in the top, and on the road that is the player. Left as None the
+        # player is at home, as in every game from before there were road ones.
+        self.opponent_batting = is_top if opponent_batting is None else opponent_batting
         self.batter_name = batter_name
         self.pitcher_name = pitcher_name
         self.result = result  # "SINGLE", "DOUBLE", "STRIKEOUT", "GROUNDOUT", etc.
@@ -122,6 +128,7 @@ class GameEvent:
         return {
             'inning': self.inning,
             'is_top': self.is_top,
+            'opponent_batting': self.opponent_batting,
             'batter_name': self.batter_name,
             'pitcher_name': self.pitcher_name,
             'result': self.result,
@@ -149,6 +156,7 @@ class GameEvent:
             batter_on_throw_base=d.get('batter_on_throw_base'),
             double_play=d.get('double_play', False),
             fielding_sequence=d.get('fielding_sequence', ()),
+            opponent_batting=d.get('opponent_batting'),
         )
 
 
@@ -312,12 +320,15 @@ class GameDayManager:
     }
 
     def __init__(self, player_name: str = "Player", difficulty: str = "amateur",
-                 starter_name: str = "yamamoto", ballpark: str = "neutral"):
+                 starter_name: str = "yamamoto", ballpark: str = "neutral",
+                 player_is_home: bool = True):
         self.player_name = player_name
         self.opponent_name = "Opponent"
         self.difficulty = difficulty
         # Where it is played, for all nine innings (`park.PARKS`).
         self.ballpark = ballpark
+        # The home team bats last. On the road the player bats in the top.
+        self.player_is_home = player_is_home
 
         # Stable per-game id. Used to key this game's resumable session entry
         # (gameday_sessions.json) so each inning-boundary autosave updates the
@@ -326,7 +337,7 @@ class GameDayManager:
 
         # Game state
         self.current_inning = 1
-        self.is_top_inning = True  # True = opponent batting, False = player batting
+        self.is_top_inning = True  # Who is up is `opponent_batting`
         self.player_score = 0
         self.opponent_score = 0
         self.game_over = False
@@ -396,15 +407,31 @@ class GameDayManager:
 
     # --- Probability adjustment methods ---
 
+    def _park_outcomes(self) -> dict:
+        """`BASE_OPPONENT_OUTCOMES` in this game's ballpark.
+
+        The player's side of the game has a wall in it and this one does not,
+        so without this only one team would get the short fences. What the
+        walls add or take away comes out of the fly outs: a ball over a nearer
+        fence was one, and strikeouts and walks never reach a wall.
+        """
+        probs = dict(self.BASE_OPPONENT_OUTCOMES)
+        factors = park.PARKS.get(self.ballpark, park.NEUTRAL).factors
+        for hit, factor in zip(('SINGLE', 'DOUBLE', 'TRIPLE', _HOME_RUN), factors):
+            change = probs[hit] * (factor - 1.0)
+            probs[hit] += change
+            probs['FLYOUT'] -= change
+        return probs
+
     def _get_adjusted_probabilities(self, extra_hit_boost: float = 0.0) -> dict:
-        """Get opponent outcome probabilities adjusted for difficulty,
-        the active pitcher's quality, and situational modifiers.
+        """Get opponent outcome probabilities adjusted for the ballpark,
+        difficulty, the active pitcher's quality, and situational modifiers.
         """
         mods = self.DIFFICULTY_MODIFIERS.get(self.difficulty,
                self.DIFFICULTY_MODIFIERS['amateur'])
         attrs = get_pitcher_attrs(self.current_player_pitcher_name)
 
-        probs = dict(self.BASE_OPPONENT_OUTCOMES)
+        probs = self._park_outcomes()
 
         # Per-pitcher quality: applied first so it stacks multiplicatively
         # with difficulty and situational modifiers.
@@ -450,9 +477,26 @@ class GameDayManager:
 
     # --- Core game methods ---
 
+    @property
+    def opponent_batting(self) -> bool:
+        """Whether this half-inning is the opponent's. The visitors bat in
+        the top, whoever they are."""
+        return self.is_top_inning == self.player_is_home
+
+    def _home_team_leads(self) -> bool:
+        lead = self.player_score - self.opponent_score
+        return (lead if self.player_is_home else -lead) > 0
+
+    def _close_half_runs(self):
+        """Put the half-inning's runs on the line of the team that batted."""
+        scores = (self.opponent_inning_scores if self.opponent_batting
+                  else self.player_inning_scores)
+        scores.append(self._current_half_runs)
+        self._current_half_runs = 0
+
     def get_current_batter_name(self) -> str:
         """Get the current batter's name."""
-        if self.is_top_inning:
+        if self.opponent_batting:
             return self.opponent_lineup[self.current_batter_index]
         else:
             return self.player_name
@@ -533,7 +577,8 @@ class GameDayManager:
         mound_event = GameEvent(
             self.current_inning, self.is_top_inning,
             "", old_pitcher,
-            f"MOUND VISIT - {old_pitcher.upper()} relieved by {new_pitcher.upper()}"
+            f"MOUND VISIT - {old_pitcher.upper()} relieved by {new_pitcher.upper()}",
+            opponent_batting=self.opponent_batting,
         )
         self.event_log.append(mound_event)
 
@@ -852,6 +897,7 @@ class GameDayManager:
             outcome, runs_scored,
             rbi=play.rbi if play else 0,
             sacrifice_fly=bool(play and play.sacrifice_fly),
+            opponent_batting=True,
         )
         self.event_log.append(event)
 
@@ -901,6 +947,7 @@ class GameDayManager:
             batter_on_throw_base=getattr(play, "batter_on_throw_base", None),
             double_play=getattr(play, "double_play", False),
             fielding_sequence=getattr(play, "fielding_sequence", ()),
+            opponent_batting=False,
         )
         self.event_log.append(event)
 
@@ -937,22 +984,24 @@ class GameDayManager:
             staff.get(pitcher, on_mound).charge_runs(runs, earned)
 
     def check_walkoff(self) -> bool:
-        """Check if a walk-off condition is met.
+        """End the game if the home team has just walked it off.
+
+        Asked after every at-bat, by either side: it is the player's walk-off
+        at home and the opponent's on the road.
 
         Returns:
-            True if the player has taken the lead in the bottom of the 9th+.
+            True if the home team has taken the lead in the bottom of the 9th+.
         """
         if (self.current_inning >= 9
                 and not self.is_top_inning
                 and not self.game_over
-                and self.player_score > self.opponent_score):
+                and self._home_team_leads()):
             # Commit the walk-off half-inning's runs before ending the game.
             # end_half_inning() won't run on a walk-off, so without this the
-            # persisted player_inning_scores would omit this inning and fail
-            # to sum to player_score. The not-game_over guard above keeps this
+            # persisted inning scores would omit this inning and fail to sum
+            # to the final one. The not-game_over guard above keeps this
             # idempotent if check_walkoff() is called again.
-            self.player_inning_scores.append(self._current_half_runs)
-            self._current_half_runs = 0
+            self._close_half_runs()
             self.game_over = True
             self.is_walkoff = True
             return True
@@ -968,24 +1017,20 @@ class GameDayManager:
         self.current_outs = 0
         self._consecutive_hits = 0
 
-        if self.is_top_inning:
-            # Top half ended, switch to bottom (player bats)
-            self.opponent_inning_scores.append(self._current_half_runs)
-            self._current_half_runs = 0
-            self.is_top_inning = False
-            self.opponent_scorekeeper.reset()
+        self._close_half_runs()
+        (self.opponent_scorekeeper if self.opponent_batting
+         else self.player_scorekeeper).reset()
 
-            # If the home team (player) already leads after the top of the
-            # 9th or any extra inning, the bottom half isn't played.
-            if self.current_inning >= 9 and self.player_score > self.opponent_score:
+        if self.is_top_inning:
+            self.is_top_inning = False
+
+            # If the home team already leads after the top of the 9th or any
+            # extra inning, the bottom half isn't played.
+            if self.current_inning >= 9 and self._home_team_leads():
                 self.game_over = True
                 return
         else:
-            # Bottom half ended
-            self.player_inning_scores.append(self._current_half_runs)
-            self._current_half_runs = 0
             self.is_top_inning = True
-            self.player_scorekeeper.reset()
 
             # After the 9th, end the game only if a winner is decided.
             # Otherwise (tied), keep playing extra innings.
@@ -1022,10 +1067,9 @@ class GameDayManager:
         plr = list(self.player_inning_scores)
 
         # Append the in-progress half-inning runs if not yet committed
-        if self.is_top_inning and len(opp) < self.current_inning:
-            opp.append(self._current_half_runs)
-        elif (not self.is_top_inning) and len(plr) < self.current_inning:
-            plr.append(self._current_half_runs)
+        batting = opp if self.opponent_batting else plr
+        if len(batting) < self.current_inning:
+            batting.append(self._current_half_runs)
 
         # Show at least 9 innings; grow if we've reached extras
         n = max(9, len(opp), len(plr), self.current_inning)
@@ -1093,6 +1137,8 @@ class GameDayManager:
             'opponent_hits': opponent_hits,
             'result': result_str,
             'difficulty': self.difficulty,
+            'ballpark': self.ballpark,
+            'player_is_home': self.player_is_home,
             'player_inning_scores': self.player_inning_scores,
             'opponent_inning_scores': self.opponent_inning_scores,
             'opponent_starter': self.opponent_pitcher_preset['starter'],
@@ -1124,7 +1170,7 @@ class GameDayManager:
         for event in self.event_log:
             if event.result not in _HIT_RESULTS:
                 continue
-            if event.is_top:
+            if event.opponent_batting:
                 opponent_hits += 1
             else:
                 player_hits += 1
@@ -1132,11 +1178,12 @@ class GameDayManager:
 
     @staticmethod
     def error_totals(plays) -> Tuple[int, int]:
-        """Return (player_errors, opponent_errors) from `(result, is_top)` plays.
+        """Return (player_errors, opponent_errors) from
+        `(result, opponent_batting)` plays.
 
         An error belongs to the team in the field, so the opponent's are the
-        ones made while the player batted (the bottom halves) and the
-        player's are the ones made in the top halves. Every REACHED ON ERROR
+        ones made while the player batted and the player's are the ones made
+        while the opponent did. Every REACHED ON ERROR
         is exactly one error: `HitAnimation._charge_error` charges one
         fielder, and nothing else in the game is scored as an error.
 
@@ -1145,10 +1192,10 @@ class GameDayManager:
         dicts for a finished one.
         """
         player_errors = opponent_errors = 0
-        for result, is_top in plays:
+        for result, opponent_batting in plays:
             if outcomes.db_key(result) not in _ERROR_KEYS:
                 continue
-            if is_top:
+            if opponent_batting:
                 player_errors += 1
             else:
                 opponent_errors += 1
@@ -1289,6 +1336,7 @@ class GameDayManager:
             'opponent_name': self.opponent_name,
             'difficulty': self.difficulty,
             'ballpark': self.ballpark,
+            'player_is_home': self.player_is_home,
             # Core game state
             'current_inning': self.current_inning,
             'is_top_inning': self.is_top_inning,
@@ -1342,6 +1390,7 @@ class GameDayManager:
             starter_name=preset.get('starter', 'yamamoto'),
             # A game saved before there was a choice was played in this one.
             ballpark=d.get('ballpark', 'neutral'),
+            player_is_home=d.get('player_is_home', True),
         )
 
         mgr.session_uuid = d.get('session_uuid', mgr.session_uuid)

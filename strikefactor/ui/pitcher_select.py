@@ -46,16 +46,18 @@ class PitcherSelect:
     ``extras`` is a callable returning ``[(action, label)]`` for the row under
     the confirm button. A callable rather than a list because what GameDay
     offers there depends on whether a game is waiting to be resumed.
-    ``show_record`` puts the player's GameDay record on the card; only
-    GameDay, which has games to win or lose, asks for it.
+    ``show_record`` puts the player's GameDay record on the card, and
+    ``show_side`` lets them choose home or away; only GameDay, which has games
+    to win or lose and two teams to bat, asks for them.
     """
 
     def __init__(self, pitcher_manager, settings_manager, *, header, subtitle, headline="STEP IN.",
                  confirm_label="STEP IN  >", back_label="<  BACK",
-                 extras=None, default='yamamoto', show_record=False):
+                 extras=None, default='yamamoto', show_record=False,
+                 show_side=False):
         self.carousel = PitcherCarousel(pitcher_manager, default=default,
                                         show_record=show_record)
-        self.ballpark = BallparkPicker(settings_manager)
+        self.ballpark = BallparkPicker(settings_manager, show_side=show_side)
         self.header = header
         self.subtitle = subtitle
         self.headline = headline
