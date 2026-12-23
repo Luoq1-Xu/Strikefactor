@@ -5,13 +5,19 @@
 model rather than two that can disagree.
 """
 
+import json
 import math
+import random
+from types import SimpleNamespace
 
 import pytest
 
 from strikefactor.gameplay import ball_flight, park
 from strikefactor.gameplay import hit_animation as ha
+from strikefactor.gameplay.gameday_manager import GameDayManager
 from strikefactor.gameplay.hit_animation import HOME, HitAnimation
+from strikefactor.main import Game
+from strikefactor.settings_manager import SettingsManager
 from tools import sim
 
 # ---- The wall itself -------------------------------------------------------
@@ -35,17 +41,13 @@ def test_the_wall_runs_360_down_the_lines_to_400_to_centre():
                 < park.wall_distance_ft(math.radians(90)))
 
 
-def test_the_drawn_wall_is_the_wall_the_verdict_uses():
+def test_the_drawn_wall_is_the_wall_the_verdict_uses(every_park):
     """One fence, not two.
 
-    `hit_animation` derives its render semi-axes from these constants, and an
-    ellipse scaled along its own axes is still that ellipse — so the polar
-    radius the animation draws and `wall_distance_ft` agree at every bearing by
-    construction rather than by coincidence. They were two independent pairs of
-    numbers before, and the verdict had no access to either.
+    The polar radius the animation draws and `wall_distance_ft` agree at every
+    bearing. They were two independent pairs of numbers before, and the
+    verdict had no access to the ones that got drawn.
     """
-    assert ha.WALL_SEMI_X == park.FOUL_LINE_SEMI_FT * ha.FT_TO_PX_X
-    assert ha.WALL_SEMI_Y == park.CENTRE_FIELD_FT * ha.FT_TO_PX_Y
     for deg in (45, 60, 90, 120, 135):
         field_rad = math.radians(deg)
         screen_rad = math.atan2(math.sin(field_rad) * ha.FT_TO_PX_Y,
@@ -54,6 +56,182 @@ def test_the_drawn_wall_is_the_wall_the_verdict_uses():
         drawn_ft = drawn_px * math.hypot(math.cos(screen_rad) / ha.FT_TO_PX_X,
                                          math.sin(screen_rad) / ha.FT_TO_PX_Y)
         assert drawn_ft == pytest.approx(park.wall_distance_ft(field_rad), rel=1e-9)
+
+
+# ---- The other parks --------------------------------------------------------
+
+# What each park publishes, right-field pole to left, and the height of the
+# fence at the poles and in centre. Each distance has to be found somewhere on
+# the wall between its neighbours, because a sign's exact bearing is not
+# published with it.
+PUBLISHED = {
+    "fenway": ((302, 380, 420, 390, 379, 310), (5, 17, 37.2)),
+    "yankee": ((314, 385, 408, 399, 318), (8, 8, 8.4)),
+    "dodger": ((330, 375, 395, 375, 330), (4, 8, 4)),
+    "oracle": ((309, 365, 415, 391, 399, 354, 339), (24, 10, 8)),
+    "daikin": ((326, 370, 408, 409, 399, 366, 315), (7, 10, 19)),
+}
+
+
+def test_the_settings_list_matches_the_parks():
+    """SettingsManager keeps its own list so that settings does not import the
+    gameplay layer. This is what holds the two together instead."""
+    assert SettingsManager.BALLPARKS == list(park.PARKS)
+    assert set(PUBLISHED) == set(park.PARKS) - {"neutral"}
+
+
+@pytest.mark.parametrize("key", list(PUBLISHED))
+def test_a_real_park_has_its_published_wall(key):
+    distances, (right, centre, left) = PUBLISHED[key]
+    ballpark = park.PARKS[key]
+    corners = [ft for _deg, ft in ballpark.wall]
+    at = 0
+    for feet in distances:
+        assert feet in corners[at:], f"{feet} ft is not on the wall in order"
+        at = corners.index(feet, at) + 1
+    assert corners[0] == distances[0] and corners[-1] == distances[-1]
+    assert ballpark.height_ft(park.RIGHT_POLE_RAD) == right
+    assert ballpark.height_ft(math.pi / 2) == centre
+    assert ballpark.height_ft(park.LEFT_POLE_RAD) == left
+
+
+@pytest.mark.parametrize("key", list(PUBLISHED))
+def test_the_wall_runs_straight_between_its_corners(key):
+    ballpark = park.PARKS[key]
+    degs = [deg for deg, _ft in ballpark.wall]
+    assert degs[0] == 45 and degs[-1] == 135 and degs == sorted(set(degs))
+    for (deg0, ft0), (deg1, ft1) in zip(ballpark.wall, ballpark.wall[1:]):
+        a, b = math.radians(deg0), math.radians(deg1)
+        assert ballpark.distance_ft(a) == pytest.approx(ft0)
+        assert ballpark.distance_ft(b) == pytest.approx(ft1)
+        ax, ay = ft0 * math.cos(a), ft0 * math.sin(a)
+        bx, by = ft1 * math.cos(b), ft1 * math.sin(b)
+        for f in (0.25, 0.5, 0.75):
+            x, y = ax + f * (bx - ax), ay + f * (by - ay)
+            assert ballpark.distance_ft(math.atan2(y, x)) == pytest.approx(
+                math.hypot(x, y))
+            along = ballpark.along_ft(math.atan2(y, x))
+            assert along[0] * (by - ay) == pytest.approx(along[1] * (bx - ax))
+
+
+def test_outside_the_poles_the_wall_is_carried_on_all_the_way_round():
+    fenway = park.PARKS["fenway"]
+    for deg in (44.9, 0.0, -60.0):
+        assert fenway.distance_ft(math.radians(deg)) == 302
+    for deg in (135.1, 180.0, -120.0):
+        assert fenway.distance_ft(math.radians(deg)) == 310
+
+
+def test_the_outline_has_an_upright_where_the_fence_steps():
+    """Both heights at the bearing it steps at, in order, or the Monster
+    would be drawn sloping down into centre field."""
+    outline = park.PARKS["fenway"].outline()
+    assert outline == sorted(outline)
+    end_of_the_monster = math.radians(99)
+    beside = [h for b, h in outline if abs(b - end_of_the_monster) < 1e-9]
+    assert beside == [17.0, 37.2]
+
+
+def test_an_unknown_park_is_the_neutral_one():
+    assert park.use("ebbets").key == "neutral" == park.active().key
+
+
+def test_the_same_ball_is_a_different_thing_in_a_different_park():
+    """What the choice is for. A high fly to left that carries 330 ft is out
+    over the Crawford Boxes, off the Monster, and a fly out where the line is
+    360; a drive that is out almost anywhere is off the Monster."""
+    left = math.radians(125.0)
+
+    def verdict(key, launch, carry_ft):
+        park.use(key)
+        ev = _ev_for_carry(launch, carry_ft)
+        return park.fence_verdict(launch, ev, left)
+
+    assert verdict("daikin", 32.0, 350.0) == park.OUT_OF_PARK
+    assert verdict("fenway", 32.0, 335.0) == park.OFF_THE_WALL
+    assert verdict("neutral", 32.0, 350.0) == park.SHORT_OF_WALL
+    assert verdict("dodger", 18.0, 385.0) == park.OUT_OF_PARK
+    assert verdict("fenway", 18.0, 345.0) == park.OFF_THE_WALL
+
+
+def _ev_for_carry(launch_deg, carry_ft):
+    lo, hi = 40.0, 140.0
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        if ball_flight.carry_distance_ft(launch_deg, mid) < carry_ft:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+def test_a_bending_ball_meets_the_fence_it_was_judged_against(every_park):
+    """The verdict is taken straight ahead of the bat and the ball then bends.
+
+    In the neutral park that hardly matters. Around the corner in right at
+    Fenway the wall drops back 40 ft in two degrees, so a home run bending
+    into it came down in front of the fence, and a ball off the wall never
+    reached one."""
+    rng = random.Random(4)
+    checked = 0
+    while checked < 120:
+        spray_deg = rng.uniform(-45.0, 45.0)
+        launch, ev = rng.uniform(16.0, 44.0), rng.uniform(88.0, 110.0)
+        field_rad = ha._fair_field_angle(math.radians(90.0 + spray_deg))
+        verdict = park.fence_verdict(launch, ev, field_rad)
+        if verdict == park.SHORT_OF_WALL:
+            continue
+        checked += 1
+        home_run = verdict == park.OUT_OF_PARK
+        anim = HitAnimation(
+            sim.StubGame(), outcome="HOME RUN" if home_run else "IN_PLAY",
+            on_complete=lambda: None, quality=0.9, batted_ball_type="FLY",
+            spray_deg=spray_deg, launch_deg=launch, ev_mph=ev,
+            timing_turn_deg=rng.choice((-14.0, 14.0)))
+        s = anim._path_fraction_at_wall(1.0)
+        assert s is not None, (spray_deg, launch, ev, verdict)
+        x, y = anim.flight_path.point_ft(s)
+        assert (park.fence_height_ft(math.atan2(y, x))
+                == park.fence_height_ft(field_rad))
+
+
+def test_a_ball_rolling_into_a_wall_comes_off_it_square(every_park):
+    """The carom is about the drawn wall's own direction, wherever on it."""
+    # Off the whole degrees, where the corners are: a corner has two sides.
+    for deg in (47.4 + 3.0 * i for i in range(29)):
+        point = ha._polar_point_ft(math.radians(deg),
+                                   park.wall_distance_ft(math.radians(deg)))
+        nx, ny = ha._wall_normal_px(point)
+        assert math.hypot(nx, ny) == pytest.approx(1.0)
+        # Outward, and square to a short step along the wall.
+        assert nx * (point[0] - HOME[0]) + ny * (point[1] - HOME[1]) > 0.0
+        eps = 1e-5
+        a, b = (ha._polar_point_ft(math.radians(deg) + d, park.wall_distance_ft(
+            math.radians(deg) + d)) for d in (eps, 2 * eps))
+        step = math.dist(a, b)
+        assert abs(nx * (b[0] - a[0]) + ny * (b[1] - a[1])) / step < 1e-3
+
+
+# ---- Where a session is played ---------------------------------------------
+
+def test_a_gameday_game_keeps_its_park_through_a_save():
+    manager = GameDayManager(ballpark="oracle")
+    saved = json.loads(json.dumps(manager.to_dict()))
+    assert GameDayManager.from_dict(saved).ballpark == "oracle"
+    del saved["ballpark"]
+    assert GameDayManager.from_dict(saved).ballpark == "neutral", (
+        "a game saved before there was a choice")
+
+
+def test_a_session_is_played_where_the_setting_or_the_game_says():
+    game = SimpleNamespace(
+        settings_manager=SimpleNamespace(get_ballpark=lambda: "fenway"),
+        scoreKeeper=SimpleNamespace(),
+        _load_batter_profile_for_current_bucket=lambda: None)
+    Game._begin_session(game, "arcade")
+    assert park.active().key == "fenway"
+    Game._begin_session(game, "gameday", "oracle")
+    assert park.active().key == "oracle"
 
 
 # ---- The verdict -----------------------------------------------------------
@@ -118,7 +296,8 @@ def test_a_ball_that_only_just_clears_is_barely_over_the_fence():
 
 # ---- The verdict and the picture ------------------------------------------
 
-def test_the_animation_lands_a_home_run_past_the_fence_the_verdict_cleared():
+def test_the_animation_lands_a_home_run_past_the_fence_the_verdict_cleared(
+        every_park):
     """The property the whole change is for: the banner and the picture are one
     event.
 
@@ -137,9 +316,7 @@ def test_the_animation_lands_a_home_run_past_the_fence_the_verdict_cleared():
                                 on_complete=lambda: None, quality=0.95,
                                 spray_deg=spray_deg, launch_deg=launch,
                                 ev_mph=ev)
-            dx = anim._hit_end[0] - HOME[0]
-            dy = HOME[1] - anim._hit_end[1]
-            assert math.hypot(dx / ha.WALL_SEMI_X, dy / ha.WALL_SEMI_Y) >= 1.0, (
+            assert ha._point_outside_wall(anim._hit_end), (
                 f"spray {spray_deg}, {launch} deg / {ev} mph was ruled gone but "
                 f"landed inside the fence")
 

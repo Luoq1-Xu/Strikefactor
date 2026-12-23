@@ -36,6 +36,7 @@ atexit.register(shutil.rmtree, _TEST_DATA_DIR, ignore_errors=True)
 
 import pygame  # noqa: E402  (must follow the env setup above)
 
+from strikefactor.gameplay import park  # noqa: E402
 from tools import sim  # noqa: E402
 
 
@@ -58,6 +59,19 @@ def _seeded_rng(request):
     than `hash()`, which is salted per process.
     """
     random.seed(zlib.crc32(request.node.nodeid.encode()))
+
+
+@pytest.fixture(autouse=True)
+def _neutral_park():
+    """Leave the next test in the neutral park, whatever this one played in."""
+    yield
+    park.use("neutral")
+
+
+@pytest.fixture(params=list(park.PARKS))
+def every_park(request):
+    """Run a test once in each ballpark, and hand it the park."""
+    return park.use(request.param)
 
 
 # ---- Letting a ball reach the fence ---------------------------------------

@@ -22,7 +22,7 @@ def _resume_stub():
         scoreKeeper=SimpleNamespace(reset=lambda: None),
         state_manager=SimpleNamespace(change_state=transitions.append),
         _reset_review=lambda: None,
-        _begin_session=lambda mode: None,
+        _begin_session=lambda mode, ballpark=None: None,
         _db_resume_game=lambda game_id: None,
     )
     return game, transitions

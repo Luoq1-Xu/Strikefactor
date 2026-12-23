@@ -8,8 +8,9 @@ has (GameDay's RESUME and PAST GAMES, Arcade's RANDOM SCENARIO).
 
 Presentational in the same sense as :mod:`strikefactor.ui.settings_panel`: it
 draws, it hit-tests and it returns an **action id** for the state to dispatch.
-It never touches ``Game``. Turning the carousel is the one thing it does
-itself, because that changes nothing outside the screen.
+It never touches ``Game``. Turning the carousel it does itself, because that
+changes nothing outside the screen, and so is stepping the ballpark beside it
+(:mod:`strikefactor.ui.ballpark_picker`), which only changes a setting.
 
 Actions returned by :meth:`PitcherSelect.handle_event`:
 
@@ -21,6 +22,7 @@ Actions returned by :meth:`PitcherSelect.handle_event`:
 import pygame
 
 from strikefactor.ui import gameday_theme as gdt
+from strikefactor.ui.ballpark_picker import BallparkPicker
 from strikefactor.ui.pitcher_carousel import PitcherCarousel
 from strikefactor.ui.widgets import Button, ButtonGroup
 
@@ -48,11 +50,12 @@ class PitcherSelect:
     GameDay, which has games to win or lose, asks for it.
     """
 
-    def __init__(self, pitcher_manager, *, header, subtitle, headline="STEP IN.",
+    def __init__(self, pitcher_manager, settings_manager, *, header, subtitle, headline="STEP IN.",
                  confirm_label="STEP IN  >", back_label="<  BACK",
                  extras=None, default='yamamoto', show_record=False):
         self.carousel = PitcherCarousel(pitcher_manager, default=default,
                                         show_record=show_record)
+        self.ballpark = BallparkPicker(settings_manager)
         self.header = header
         self.subtitle = subtitle
         self.headline = headline
@@ -87,6 +90,7 @@ class PitcherSelect:
                 CARD_RECT.right + _ARROW_GAP, arrow_y, _ARROW, _ARROW)),
             Button('confirm', self.confirm_label, _CONFIRM_RECT.copy(),
                    style='primary'),
+            *self.ballpark.buttons(),
         ]
         extras = self._extras()
         if extras:
@@ -115,6 +119,12 @@ class PitcherSelect:
             if event.key == pygame.K_RIGHT:
                 self.carousel.next()
                 return None
+            if event.key == pygame.K_UP:
+                self.ballpark.handle('park_prev')
+                return None
+            if event.key == pygame.K_DOWN:
+                self.ballpark.handle('park_next')
+                return None
             if event.key == pygame.K_ESCAPE:
                 return 'back'
         action = self._group.handle_event(event)
@@ -123,6 +133,8 @@ class PitcherSelect:
             return None
         if action == 'next':
             self.carousel.next()
+            return None
+        if self.ballpark.handle(action):
             return None
         return action
 
@@ -139,8 +151,9 @@ class PitcherSelect:
                           (gdt.SCREEN_W - gdt.MARGIN_X, 92), gdt.FG,
                           align='right')
         self.carousel.render(screen, CARD_RECT)
-        gdt.blit_text(screen, "LEFT / RIGHT  CHOOSE      ENTER  STEP IN"
-                              "      ESC  BACK",
+        self.ballpark.render(screen, fonts)
+        gdt.blit_text(screen, "LEFT / RIGHT  PITCHER      UP / DOWN  BALLPARK"
+                              "      ENTER  STEP IN      ESC  BACK",
                       fonts['micro'], (gdt.SCREEN_W // 2, _HINT_Y),
                       gdt.DIM_SOFT, align='center')
         self._group.set(self.buttons())

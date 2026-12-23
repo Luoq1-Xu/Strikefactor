@@ -23,8 +23,9 @@ import uuid
 from datetime import datetime, timedelta
 
 from strikefactor import outcomes, paths
+from strikefactor.gameplay import park
 
-SCHEMA_VERSION = 16  # Bumped when migrations are added; see PitchDB._migrate.
+SCHEMA_VERSION = 17  # Bumped when migrations are added; see PitchDB._migrate.
 
 # v5 renamed the pop-up outcome from "POP_UP" to "POP UP", so it reads like
 # every other recorded outcome ("HOME RUN", "LINEOUT"). Data written before v5
@@ -47,6 +48,7 @@ class PitchDB:
         game_mode TEXT,
         difficulty TEXT,
         defense_strength TEXT,
+        ballpark TEXT,
         created_at TEXT NOT NULL,
 
         -- Pitcher
@@ -167,6 +169,7 @@ class PitchDB:
         game_mode TEXT NOT NULL,
         difficulty TEXT NOT NULL,
         defense_strength TEXT,
+        ballpark TEXT,
         pitcher_name TEXT,
         started_at TEXT NOT NULL,
         ended_at TEXT,
@@ -410,6 +413,16 @@ class PitchDB:
     # went. Never back-filled.
     V16_PITCHES_COLUMNS = [("foul_result", "TEXT")]
 
+    # v17: which ballpark it was played in (`park.PARKS`), on `games` too for
+    # the reason `defense_strength` is. The wall decides home runs, doubles
+    # off it and how far a fielder can go back, so rates do not carry over
+    # from one park to another.
+    #
+    # NULL on every row before v17. There was only the neutral park then, but
+    # nothing recorded it; never back-filled.
+    V17_PITCHES_COLUMNS = [("ballpark", "TEXT")]
+    V17_GAMES_COLUMNS = [("ballpark", "TEXT")]
+
     # Backup policy
     BACKUP_DIR_NAME = "backups"
     BACKUP_MIN_INTERVAL = timedelta(hours=1)  # don't backup more than once per hour
@@ -446,7 +459,8 @@ class PitchDB:
                              + self.V9_PITCHES_COLUMNS + self.V10_PITCHES_COLUMNS
                              + self.V11_PITCHES_COLUMNS + self.V12_PITCHES_COLUMNS
                              + self.V13_PITCHES_COLUMNS + self.V14_PITCHES_COLUMNS
-                             + self.V15_PITCHES_COLUMNS + self.V16_PITCHES_COLUMNS):
+                             + self.V15_PITCHES_COLUMNS + self.V16_PITCHES_COLUMNS
+                             + self.V17_PITCHES_COLUMNS):
                 if col not in existing_pitches:
                     self.conn.execute(f"ALTER TABLE pitches ADD COLUMN {col} {decl}")
 
@@ -456,7 +470,7 @@ class PitchDB:
                     self.conn.execute(f"ALTER TABLE at_bats ADD COLUMN {col} {decl}")
 
             existing_games = {row[1] for row in self.conn.execute("PRAGMA table_info(games)")}
-            for col, decl in self.V10_GAMES_COLUMNS:
+            for col, decl in self.V10_GAMES_COLUMNS + self.V17_GAMES_COLUMNS:
                 if col not in existing_games:
                     self.conn.execute(f"ALTER TABLE games ADD COLUMN {col} {decl}")
 
@@ -722,6 +736,7 @@ class PitchDataExtractor:
             "game_mode": game_mode,
             "difficulty": difficulty,
             "defense_strength": defense_strength,
+            "ballpark": park.active().key,
             "created_at": datetime.now().isoformat(),
             "pitcher_name": sim.pitchername,
             "pitcher_hand": pitcher_hand,
@@ -842,7 +857,7 @@ class PitchDatabaseService:
     # --- Game lifecycle ---
 
     def start_game(self, game_mode, difficulty, pitcher_name=None,
-                   defense_strength=None):
+                   defense_strength=None, ballpark=None):
         """Begin a new game. Returns the new game_id.
 
         Auto-ends any previously-open game so callers don't have to remember
@@ -860,6 +875,7 @@ class PitchDatabaseService:
                 "game_mode": game_mode,
                 "difficulty": difficulty,
                 "defense_strength": defense_strength,
+                "ballpark": ballpark,
                 "pitcher_name": pitcher_name,
                 "started_at": datetime.now().isoformat(),
                 "ended_at": None,

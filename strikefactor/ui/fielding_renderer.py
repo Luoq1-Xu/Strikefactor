@@ -142,13 +142,9 @@ def draw_field(screen):
     hx, hy = ha.HOME
 
     # Outfield wall — sampled-arc band rather than a single pygame.draw.arc.
-    # The arc spans from one foul-pole corner across CF to the other,
-    # forming a continuous boundary. The parametric ellipse angle at the
-    # foul corners is `atan2(WALL_FT_X, WALL_FT_Y)` — using the *real-foot*
-    # semi-axes, since the parametric angle is invariant under axis-aligned
-    # scaling. (Using the screen-pixel semi-axes was the previous bug that
-    # left a gap between the foul lines and the wall.) The geometry is
-    # static, so it's computed once and cached in ha._wall_geometry().
+    # The wall spans from one foul-pole corner across CF to the other, forming
+    # a continuous boundary. The geometry is static for a park, so it's
+    # computed once and cached in ha._wall_geometry().
     geo = ha._wall_geometry()
     wall_top_pts = geo['top']
     wall_bot_pts = geo['bot']

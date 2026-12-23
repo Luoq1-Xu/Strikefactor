@@ -232,6 +232,9 @@ def main(argv=None):
                     help="sweep seed; shared with tests/test_defense.py")
     ap.add_argument("--level", choices=LADDER, action="append",
                     help="only this level (repeatable); default is all four")
+    ap.add_argument("--park", choices=list(park.PARKS), default=park.NEUTRAL.key,
+                    help="the ballpark to play in; every target above was "
+                         "measured in the neutral one")
     ap.add_argument("--by-shape", action="store_true",
                     help="also break hits and errors down by batted-ball shape")
     ap.add_argument("--by-ev", nargs="?", const="GROUNDER", choices=SHAPES,
@@ -241,9 +244,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     sim.init_headless()
+    park.use(args.park)
     levels = args.level or list(LADDER)
 
-    print(f"n={args.n} per level, seed={args.seed}\n")
+    print(f"n={args.n} per level, seed={args.seed}, {park.active().name}\n")
     print(_header())
     print("-" * len(_header()))
     rows = []

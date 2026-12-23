@@ -312,10 +312,12 @@ class GameDayManager:
     }
 
     def __init__(self, player_name: str = "Player", difficulty: str = "amateur",
-                 starter_name: str = "yamamoto"):
+                 starter_name: str = "yamamoto", ballpark: str = "neutral"):
         self.player_name = player_name
         self.opponent_name = "Opponent"
         self.difficulty = difficulty
+        # Where it is played, for all nine innings (`park.PARKS`).
+        self.ballpark = ballpark
 
         # Stable per-game id. Used to key this game's resumable session entry
         # (gameday_sessions.json) so each inning-boundary autosave updates the
@@ -1286,6 +1288,7 @@ class GameDayManager:
             'player_name': self.player_name,
             'opponent_name': self.opponent_name,
             'difficulty': self.difficulty,
+            'ballpark': self.ballpark,
             # Core game state
             'current_inning': self.current_inning,
             'is_top_inning': self.is_top_inning,
@@ -1337,6 +1340,8 @@ class GameDayManager:
             player_name=d.get('player_name', 'Player'),
             difficulty=d.get('difficulty', 'amateur'),
             starter_name=preset.get('starter', 'yamamoto'),
+            # A game saved before there was a choice was played in this one.
+            ballpark=d.get('ballpark', 'neutral'),
         )
 
         mgr.session_uuid = d.get('session_uuid', mgr.session_uuid)

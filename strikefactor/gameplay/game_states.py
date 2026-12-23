@@ -210,6 +210,7 @@ class MenuState(GameState):
         super().__init__(game)
         self.select = PitcherSelect(
             self.game.pitcher_manager,
+            self.game.settings_manager,
             header="=== ARCADE ===",
             subtitle="ONE INNING · CHOOSE YOUR OPPONENT",
             extras=lambda: [('random_scenario', "RANDOM SCENARIO")],
@@ -993,6 +994,7 @@ class SandboxMenuState(GameState):
         super().__init__(game)
         self.select = PitcherSelect(
             self.game.pitcher_manager,
+            self.game.settings_manager,
             header="=== SANDBOX ===",
             subtitle="NO OUTS LIMIT · CHOOSE A PITCHER TO START WITH",
             default='sale',
@@ -1315,6 +1317,7 @@ class GameDayState(GameState):
         self._has_resume = False
         self.select = PitcherSelect(
             self.game.pitcher_manager,
+            self.game.settings_manager,
             header="=== GAMEDAY · SETUP ===",
             subtitle="9 INN · CHOOSE YOUR OPPONENT",
             extras=self._extra_buttons,

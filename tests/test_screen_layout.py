@@ -14,6 +14,7 @@ import pytest
 
 from strikefactor.gameplay import game_states as gs
 from strikefactor.gameplay.stats_state import StatsState
+from strikefactor.settings_manager import SettingsManager
 from strikefactor.ui import gameday_theme as gdt
 from strikefactor.ui.pitcher_select import CARD_RECT, PitcherSelect
 from strikefactor.ui.settings_panel import KeyBindingsPanel, SettingsPanel
@@ -25,6 +26,7 @@ SCREEN_RECT = pygame.Rect(0, 0, gdt.SCREEN_W, gdt.SCREEN_H)
 def _game():
     return SimpleNamespace(
         pitcher_manager=None,
+        settings_manager=SettingsManager(),
         banner=SimpleNamespace(hide_banner=lambda: None))
 
 
@@ -370,7 +372,7 @@ def _transition_on(game, phase):
 # ── Pitcher select ───────────────────────────────────────────────────────
 
 def _select(extras=None):
-    return PitcherSelect(None, header="=== TEST ===", subtitle="",
+    return PitcherSelect(None, SettingsManager(), header="=== TEST ===", subtitle="",
                          extras=extras)
 
 
@@ -418,6 +420,44 @@ def test_the_arrow_buttons_turn_the_carousel_too():
     assert select.selected() != start
 
 
+def test_up_and_down_and_their_buttons_step_the_ballpark():
+    """It is a setting, so it is still where it was left on every other pick
+    screen, and nothing is reported to the state."""
+    select = _select()
+    parks = SettingsManager.BALLPARKS
+    assert select.ballpark.park().key == parks[0]
+    assert select.handle_event(_key(pygame.K_DOWN)) is None
+    assert select.ballpark.park().key == parks[1]
+    assert select.handle_event(_key(pygame.K_UP)) is None
+    assert select.handle_event(_key(pygame.K_UP)) is None
+    assert select.ballpark.park().key == parks[-1], "it wraps"
+    rects = {b.action: b.rect for b in select.buttons()}
+    for action, expected in (('park_next', parks[0]), ('park_prev', parks[-1])):
+        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1,
+                                   pos=rects[action].center)
+        assert select.handle_event(click) is None
+        assert select.ballpark.park().key == expected
+    assert SettingsManager().get_ballpark() == parks[-1], "saved"
+    select.ballpark.settings.set_setting('ballpark', parks[0])
+
+
+def test_every_ballpark_is_drawn_inside_its_column():
+    """Nothing of any park's outline, name or distances runs over the edge of
+    the page or into the card's arrow."""
+    from strikefactor.ui import ballpark_picker
+    select = _select()
+    fonts = gdt.load_fonts()
+    for key in SettingsManager.BALLPARKS:
+        select.ballpark.settings.set_setting('ballpark', key)
+        surface = pygame.Surface((gdt.SCREEN_W, gdt.SCREEN_H), pygame.SRCALPHA)
+        select.ballpark.render(surface, fonts)
+        drawn = surface.get_bounding_rect()
+        assert ballpark_picker.RECT.contains(drawn), (key, drawn)
+        up, down = (b.rect for b in select.ballpark.buttons())
+        assert drawn.top > up.bottom and drawn.bottom < down.top, (key, drawn)
+    select.ballpark.settings.set_setting('ballpark', 'neutral')
+
+
 def test_enter_confirms_and_escape_backs_out():
     select = _select()
     assert select.handle_event(_key(pygame.K_RETURN)) == 'confirm'
@@ -428,7 +468,7 @@ def test_every_button_reports_its_own_action():
     extras = [('gameday_resume', "RESUME"), ('gameday_past_games', "PAST GAMES")]
     select = _select(lambda: extras)
     for button in select.buttons():
-        if button.action in ('prev', 'next'):
+        if button.action in ('prev', 'next', 'park_prev', 'park_next'):
             continue
         click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1,
                                    pos=button.rect.center)

@@ -256,6 +256,53 @@ def test_an_unreadable_setting_records_null_rather_than_neutral():
     assert PitchDataExtractor._defense_value(_Sim()) is None
 
 
+# ---- v17: which ballpark it was played in ----------------------------------
+
+
+def test_migrating_a_v16_database_adds_the_ballpark_and_leaves_it_null(db_path):
+    """On both tables, and never back-filled: every row before this was played
+    in the neutral park, but none of them says so."""
+    conn = sqlite3.connect(db_path)
+    conn.executescript(PitchDB.SCHEMA)
+    for table in ("pitches", "games"):
+        conn.execute(f"ALTER TABLE {table} DROP COLUMN ballpark")
+    conn.execute(
+        "INSERT INTO pitches (pitch_id, session_id, game_mode, difficulty, "
+        "created_at, pitcher_name, pitch_type, outcome) VALUES (?,?,?,?,?,?,?,?)",
+        ("old", "s1", "arcade", "amateur", "2026-01-01T00:00:00", "Sale",
+         "FASTBALL", "HOME RUN"))
+    conn.execute(
+        "INSERT INTO games (game_id, session_id, game_mode, difficulty, "
+        "started_at) VALUES (?,?,?,?,?)",
+        ("g1", "s1", "arcade", "amateur", "2026-01-01T00:00:00"))
+    conn.execute("PRAGMA user_version = 16")
+    conn.commit()
+    conn.close()
+
+    db = PitchDB(db_path)
+    try:
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        for table in ("pitches", "games"):
+            rows = db.conn.execute(f"SELECT ballpark FROM {table}").fetchall()
+            assert [row[0] for row in rows] == [None], table
+    finally:
+        db.close()
+
+
+def test_a_game_row_says_which_ballpark_it_was_played_in(db_path):
+    from strikefactor.data.pitch_database import PitchDatabaseService
+    service = PitchDatabaseService.__new__(PitchDatabaseService)
+    service.db = PitchDB(db_path)
+    service.session_id = "s1"
+    service.current_game_id = None
+    try:
+        service.start_game("arcade", "amateur", "Sale", ballpark="fenway")
+        assert service.db.conn.execute(
+            "SELECT ballpark FROM games").fetchone()[0] == "fenway"
+    finally:
+        service.db.close()
+
+
 # ---- v11: the base race, and ABS verdicts that reach the row ---------------
 
 def _pre_v11_db(db_path, rows):

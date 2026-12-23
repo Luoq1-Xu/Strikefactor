@@ -128,6 +128,11 @@ class SettingsManager:
     # pinned to each other by tests/test_defense.py.
     DEFENSE_LEVELS = ["sandlot", "minors", "league", "gold_glove"]
 
+    # Where the next session is played, in the order the picker steps through
+    # them. Strings for the same reason as DEFENSE_LEVELS, and pinned to
+    # `park.PARKS` by tests/test_park.py.
+    BALLPARKS = ["neutral", "fenway", "yankee", "dodger", "oracle", "daikin"]
+
     def __init__(self):
         self.settings_file = paths.data_path(paths.SETTINGS_FILE)
         self.default_settings = {
@@ -146,6 +151,7 @@ class SettingsManager:
             "foul_animation_enabled": True,  # Play the hit animation for foul balls
             "hud_mode": "legacy",        # "legacy" | "broadcast" | "minimal"
             "defense_strength": "league", # How good the defense behind the pitcher is
+            "ballpark": "neutral",       # Which outfield wall is out there
             "baserunning_mode": "auto",
         }
         self.current_settings = self.load_settings()
@@ -323,6 +329,18 @@ class SettingsManager:
         next_level = self.DEFENSE_LEVELS[(idx + 1) % len(self.DEFENSE_LEVELS)]
         self.set_setting("defense_strength", next_level)
         return next_level
+
+    def get_ballpark(self) -> str:
+        """The park the next session is played in, neutral if invalid."""
+        key = self.get_setting("ballpark")
+        return key if key in self.BALLPARKS else "neutral"
+
+    def cycle_ballpark(self, step: int = 1) -> str:
+        """Move `step` parks along the list, wrapping either way."""
+        idx = self.BALLPARKS.index(self.get_ballpark())
+        key = self.BALLPARKS[(idx + step) % len(self.BALLPARKS)]
+        self.set_setting("ballpark", key)
+        return key
 
     def get_hud_mode(self) -> str:
         """Return the current HUD mode, defaulting to legacy if invalid."""

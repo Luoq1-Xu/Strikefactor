@@ -16,7 +16,7 @@ from strikefactor.ui.pitcher_select import CARD_RECT
 
 
 def _game():
-    return SimpleNamespace(pitcher_manager=None,
+    return SimpleNamespace(pitcher_manager=None, settings_manager=None,
                            banner=SimpleNamespace(hide_banner=lambda: None))
 
 

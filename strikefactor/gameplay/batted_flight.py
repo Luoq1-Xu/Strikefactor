@@ -109,9 +109,19 @@ NET = "NET"
 # framed at (about 2.5 px/ft) is a ball over a foot in radius. A wall-scraper
 # clearing by inches would be drawn through the top of the fence, and a ball
 # arriving just under it would be drawn over. Two feet puts the drawn ball's
-# edge a pixel clear of the rim either way. One scale on the whole arc,
-# solved at the fence, so the arc keeps its shape.
+# edge a pixel clear of the rim either way. Solved at the fence and grown
+# in evenly from the bat, so it is never more than those few feet.
 RIM_CLEARANCE_FT = 2.0
+
+
+def rim_shift_share(s, fence_s):
+    """How much of the shift that clears the rim applies `s` of the way along
+    a flight that meets the fence at `fence_s`: grown in evenly from the bat,
+    all of it at the fence, and gone again by the landing, so the ball still
+    comes down where it carries."""
+    if s <= fence_s:
+        return s / fence_s
+    return max(0.0, 1.0 - s) / max(1e-9, 1.0 - fence_s)
 
 
 @dataclass(frozen=True)
@@ -240,23 +250,21 @@ class BattedFlight:
         reach = park.wall_distance_ft(bearing)
         return reach * math.cos(bearing), reach * math.sin(bearing)
 
-    def _arc_scale(self, contact_z_ft):
-        """What the arc is scaled by so the ball meets the fence on the side
-        of its rim the verdict put it: 1, unless it would arrive within
+    def _rim_shift_ft(self, contact_z_ft):
+        """What to add to the arc at the fence so the ball meets it on the
+        side of its rim the verdict put it: 0, unless it would arrive within
         `RIM_CLEARANCE_FT` of the rim on either side."""
         s = self._fence_fraction
         if self.fence is None or s is None:
-            return 1.0
-        arc = ball_flight.height_at_distance_ft(
+            return 0.0
+        arrives = (ball_flight.height_at_distance_ft(
             self.launch_deg, self.carry_ft, s * self.carry_ft)
-        if arc <= 1e-6:
-            return 1.0
-        bridge = contact_z_ft * (1.0 - s)
+            + contact_z_ft * (1.0 - s))
+        x, y = self.path.point_ft(s)
+        rim = park.fence_height_ft(math.atan2(y, x))
         if self.fence == park.OUT_OF_PARK:
-            want = park.FENCE_HEIGHT_FT + RIM_CLEARANCE_FT - bridge
-            return max(1.0, want / arc)
-        want = park.FENCE_HEIGHT_FT - RIM_CLEARANCE_FT - bridge
-        return max(0.0, min(1.0, want / arc))
+            return max(0.0, rim + RIM_CLEARANCE_FT - arrives)
+        return min(0.0, max(0.0, rim - RIM_CLEARANCE_FT) - arrives)
 
     # -- the flight ---------------------------------------------------------
 
@@ -271,8 +279,9 @@ class BattedFlight:
         the ball still comes down exactly at the carry. The arc is
         `ball_flight.height_at_distance_ft` over `carry_ft`, which is
         `HitAnimation._flight_height_ft` — the arc the fence was judged
-        against — scaled only to keep a ball that meets the fence clear of
-        its rim (`RIM_CLEARANCE_FT`).
+        against — moved only to keep a ball that meets the fence clear of
+        its rim (`RIM_CLEARANCE_FT`), by a foot or two there and less the
+        nearer it is to the bat.
 
         A grounder's is its flight to the first bounce (`first_bounce_ft`):
         leaving the bat at the launch angle and coming down on a parabola,
@@ -288,7 +297,10 @@ class BattedFlight:
         s = self.path_fraction(t_s)
         arc = ball_flight.height_at_distance_ft(
             self.launch_deg, self.carry_ft, s * self.carry_ft)
-        return max(0.0, arc * self._arc_scale(z0) + z0 * (1.0 - s))
+        shift = self._rim_shift_ft(z0)
+        if shift:
+            shift *= rim_shift_share(s, self._fence_fraction)
+        return max(0.0, arc + z0 * (1.0 - s) + shift)
 
     @property
     def stop_label(self):

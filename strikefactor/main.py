@@ -14,6 +14,7 @@ from strikefactor.ai.pitch_priors import validate_usage_priors
 from strikefactor.config import get_path
 from strikefactor.data import scenario_record
 from strikefactor.engine.sound_manager import SoundManager
+from strikefactor.gameplay import park
 from strikefactor.gameplay.batter import Batter
 from strikefactor.gameplay.challenge_manager import ChallengeManager
 from strikefactor.gameplay.field_renderer import FieldRenderer
@@ -764,13 +765,18 @@ class Game:
         difficulty = self.settings_manager.get_difficulty().value
         return self.game_mode or "arcade", difficulty
 
-    def _begin_session(self, mode):
+    def _begin_session(self, mode, ballpark=None):
         """Open a session of `mode` and load that mode's batter profile.
 
         The mode is set *before* the load, which is the whole point of doing
         both here: the bucket the profile comes from and the bucket it is
         saved back to are then the same one by construction.
+
+        It is played in the ballpark the player's setting names, unless the
+        session brings its own (`ballpark`: a GameDay game keeps the park it
+        was started in).
         """
+        park.use(ballpark or self.settings_manager.get_ballpark())
         self.game_mode = mode
         self.scenario = None
         self.scoreKeeper.unlimited_outs = mode == "sandbox"
@@ -786,7 +792,8 @@ class Game:
             difficulty = self.settings_manager.get_difficulty().value
             defense = self.settings_manager.get_defense_level()
             PitchDatabaseService.get_instance().start_game(
-                game_mode, difficulty, pitcher_name, defense_strength=defense)
+                game_mode, difficulty, pitcher_name, defense_strength=defense,
+                ballpark=park.active().key)
             # Steer the FieldRenderer to the matching aggregate bucket so
             # heatmap/triple-slash counters update the right partition.
             self.field_renderer.set_active_bucket(game_mode, difficulty)
@@ -871,6 +878,7 @@ class Game:
             player_name="Player",
             difficulty=difficulty,
             starter_name=starter_name,
+            ballpark=self.settings_manager.get_ballpark(),
         )
         self.in_gameday_mode = True
 
@@ -884,7 +892,7 @@ class Game:
         # Fresh per-game state.
         self.game_stats.reset_game_stats()
         self._reset_review()
-        self._begin_session("gameday")
+        self._begin_session("gameday", self.gameday_manager.ballpark)
         self.scoreKeeper.reset()
         self.challenge_manager.set_unlimited(False)
         self.challenge_manager.reset_all()
@@ -933,7 +941,7 @@ class Game:
         # Fresh per-game side state (the manager itself carries score/innings).
         self.game_stats.reset_game_stats()
         self._reset_review()
-        self._begin_session("gameday")
+        self._begin_session("gameday", self.gameday_manager.ballpark)
         self.scoreKeeper.reset()
         self.challenge_manager.set_unlimited(False)
         self.challenge_manager.restore_remaining(

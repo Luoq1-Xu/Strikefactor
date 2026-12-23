@@ -19,6 +19,7 @@ what is pinned here is that the rules no longer forbid the catch, and that the
 carom still happens for the ball that does beat the defense.
 """
 
+import math
 import random
 
 import conftest
@@ -176,7 +177,7 @@ def test_the_fence_is_taller_than_a_fielder_can_reach():
     double off the wall lives, and this asserts the band exists.
     """
     assert park.FENCE_HEIGHT_FT > ha.GLOVE_REACH_FT
-    assert ha.WALL_FACE_HEIGHT_PX > ha.INTERCEPT_MAX_LIFT_PX
+    assert ha._fence_face_px(math.pi / 2) > ha.INTERCEPT_MAX_LIFT_PX
 
 
 def test_a_ball_that_reaches_the_wall_over_the_glove_is_not_caught():

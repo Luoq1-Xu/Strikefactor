@@ -20,6 +20,7 @@ def _game(menu_state='sandbox_menu'):
         scenario=None,
         settings_manager=SimpleNamespace(
             get_difficulty=lambda: SimpleNamespace(value='amateur'),
+            get_ballpark=lambda: 'neutral',
             set_session_difficulty=lambda value: calls.append(('session_difficulty', value))),
         pitcher_manager=SimpleNamespace(set_current_pitcher=lambda name: None,
                                         save_all_ai=lambda: None),

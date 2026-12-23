@@ -1229,7 +1229,7 @@ class SwingReplayOverlay:
         bearing = math.atan2(fy, fx)
         lo, hi = self._fence_span
         if lo <= bearing <= hi and math.hypot(fx, fy) > park.wall_distance_ft(bearing):
-            return self._fence_ft(bearing, park.FENCE_HEIGHT_FT)
+            return self._fence_ft(bearing, park.fence_height_ft(bearing))
         return None
 
     def _behind_fence(self, point_ft):
@@ -1291,14 +1291,13 @@ class SwingReplayOverlay:
                 lo, hi = min(lo, bearing), max(hi, bearing)
         self._fence_bearing = bearing
         self._fence_span = (lo, hi)
-        bearings = [lo + (hi - lo) * i / (_FENCE_SAMPLES - 1)
-                    for i in range(_FENCE_SAMPLES)]
-        self._fence_base = tuple(self._fence_ft(b) for b in bearings)
-        self._fence_top = tuple(self._fence_ft(b, park.FENCE_HEIGHT_FT)
-                                for b in bearings)
+        outline = park.active().outline(lo, hi, _FENCE_SAMPLES)
+        self._fence_base = tuple(self._fence_ft(b) for b, _height in outline)
+        self._fence_top = tuple(self._fence_ft(b, height)
+                                for b, height in outline)
 
     def _draw_fence(self, surface):
-        """The outfield wall, `park.FENCE_HEIGHT_FT` high at
+        """The outfield wall, `park.fence_height_ft` high at
         `park.wall_distance_ft`, once the ball is away (`_fence_shade`).
 
         SIDE stands it where the ball meets it (`_compute_fence`), as a block
@@ -1341,7 +1340,8 @@ class SwingReplayOverlay:
         bearing = self._fence_bearing
         face = self._project(self._fence_ft(bearing))
         back = self._project(self._fence_ft(bearing, beyond_ft=_FENCE_THICKNESS_FT))
-        top = self._project(self._fence_ft(bearing, park.FENCE_HEIGHT_FT))[1]
+        top = self._project(self._fence_ft(
+            bearing, park.fence_height_ft(bearing)))[1]
         away = 1.0 if back[0] >= face[0] else -1.0
         width = max(_FENCE_MIN_PX, abs(back[0] - face[0]))
         left = face[0] if away > 0 else face[0] - width

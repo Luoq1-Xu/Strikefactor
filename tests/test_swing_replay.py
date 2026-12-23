@@ -1858,7 +1858,9 @@ def test_home_run_is_progressively_covered_by_the_wall(overlay):
         overlay._draw_ball(surface, overlay._now_s())
         bounds = surface.get_bounding_rect()
         rim = overlay._fence_ft(overlay._fence_bearing, park.FENCE_HEIGHT_FT)
-        assert bounds.bottom <= int(overlay._project(rim)[1])
+        # To the pixel row the rim is in: at the crossing itself nothing is
+        # covered yet, and the ball's edge is rounded to a row.
+        assert bounds.bottom <= math.ceil(overlay._project(rim)[1])
         heights.append(bounds.height)
     assert heights[0] >= 3 and heights[-1] == 0
     assert all(0 <= a - b <= 1 for a, b in zip(heights, heights[1:]))

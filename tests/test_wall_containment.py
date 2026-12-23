@@ -33,12 +33,12 @@ def _make(outcome="IN_PLAY", shape=None, quality=0.85):
 
 
 def _outside_by(point):
-    """Pixels past the wall ellipse, negative when inside the park."""
+    """Pixels past the wall, negative when inside the park."""
     dx = point[0] - ha.HOME[0]
     dy_math = ha.HOME[1] - point[1]
     dist = math.hypot(dx, dy_math)
     if dist == 0:
-        return -ha.WALL_SEMI_X
+        return -ha._wall_r_at(0.0)
     return dist - ha._wall_r_at(math.atan2(dy_math, dx))
 
 
@@ -57,7 +57,7 @@ def _play(anim, max_ms=14000, step=16):
     ("IN_PLAY", "LINER"),
     ("IN_PLAY", "GROUNDER"),
 ])
-def test_no_fielder_ever_leaves_the_park(outcome, shape):
+def test_no_fielder_ever_leaves_the_park(outcome, shape, every_park):
     """The whole marker stays on the grass, not just its centre — the
     containment margin is measured to the base of the fence and then in
     by a body radius."""
@@ -67,10 +67,10 @@ def test_no_fielder_ever_leaves_the_park(outcome, shape):
             for role, f in anim.fielders.items():
                 over = _outside_by(f.pos)
                 assert over <= -ha.BODY_RADIUS_PX + 0.5, (
-                    f"{role} was {over:.1f} px past the wall ellipse")
+                    f"{role} was {over:.1f} px past the wall")
 
 
-def test_a_home_run_ball_is_gone_once_it_lands():
+def test_a_home_run_ball_is_gone_once_it_lands(every_park):
     """The reported artifact: a white dot sitting in the black beyond the
     fence for the several seconds the HR animation runs on for.
 
@@ -113,7 +113,7 @@ def test_a_home_run_is_watchable_the_whole_way_out():
 
 def test_a_ball_at_the_foot_of_the_fence_is_still_drawn():
     """`_point_outside_wall` has no margin on purpose: a live ball is
-    contained *inside* the ellipse by BALL_WALL_MARGIN_PX, so nothing
+    contained *inside* the wall by BALL_WALL_MARGIN_PX, so nothing
     that rolled to the wall and rattled around there can be hidden by
     the out-of-the-park test."""
     for _ in range(30):
@@ -135,38 +135,46 @@ def test_a_ball_at_the_foot_of_the_fence_is_still_drawn():
 # Reported again after that fix, and the reason these tests now measure the
 # ball against `_wall_geometry()` — the fence that is actually drawn — rather
 # than against a height restated from constants. The first fix bounded the
-# ball's lift at the ellipse correctly, but the ellipse was drawn as the
+# ball's lift at the wall's line correctly, but that line was drawn as the
 # fence's *top*, so any lift at all put the ball over the drawn rim: 98% of
 # wall balls, by a median 9 px. Every test here passed throughout.
 
 
-def _drawn_rim_y(x):
-    """Screen y of the drawn fence's top edge at screen x."""
-    pts = ha._wall_geometry()['top']
-    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
-        if min(x0, x1) <= x <= max(x0, x1):
-            f = 0.0 if x1 == x0 else (x - x0) / (x1 - x0)
+def _drawn_rim_y(ground):
+    """Screen y of the drawn fence's top edge behind a point on the ground.
+
+    Found by bearing and not by screen x: a wall that wraps back around a
+    foul pole, as Fenway's does in right, is at the same x twice."""
+    geo = ha._wall_geometry()
+    bearing = ha._field_bearing(ground)
+    foot = [ha._field_bearing(p) for p in geo['bot']]
+    for b0, b1, (_x0, y0), (_x1, y1) in zip(foot, foot[1:], geo['top'],
+                                            geo['top'][1:]):
+        if b0 <= bearing <= b1:
+            f = 0.0 if b1 - b0 < 1e-9 else (bearing - b0) / (b1 - b0)
             return y0 + f * (y1 - y0)
-    raise AssertionError(f"x={x:.1f} is outside the drawn fence")
+    raise AssertionError(f"bearing {math.degrees(bearing):.1f} is outside the "
+                         "drawn fence")
 
 
-def _ellipse_d(point):
-    return math.hypot((point[0] - ha.HOME[0]) / ha.WALL_SEMI_X,
-                      (ha.HOME[1] - point[1]) / ha.WALL_SEMI_Y)
-
-
-def test_the_drawn_fence_is_the_fence_everything_else_uses():
-    """One fence. It stands on the ellipse — `park.wall_distance_ft`, which
-    the verdict, the carom and `_point_outside_wall` all use — and is as tall
-    as `park.FENCE_HEIGHT_FT`, which decides home runs. The ball is held a
+def test_the_drawn_fence_is_the_fence_everything_else_uses(every_park):
+    """One fence. It stands on `park.wall_distance_ft`, which the verdict, the
+    carom and `_point_outside_wall` all use, and is as tall as
+    `park.fence_height_ft`, which decides home runs. The ball is held a
     ball's radius in front of it and a fielder a body's radius, so both are
     drawn touching the face rather than stopping short of it."""
     geo = ha._wall_geometry()
-    face = park.FENCE_HEIGHT_FT * ha.FT_TO_PX_Y
-    assert ha.WALL_FACE_HEIGHT_PX == pytest.approx(face)
+    assert len(geo['bot']) == len(geo['top'])
     for (bx, by), (tx, ty) in zip(geo['bot'], geo['top']):
-        assert _ellipse_d((bx, by)) == pytest.approx(1.0, abs=1e-9)
-        assert (tx, ty) == pytest.approx((bx, by - face))
+        x_ft, y_ft = ha._to_field_ft((bx, by))
+        bearing = math.atan2(y_ft, x_ft)
+        assert math.hypot(x_ft, y_ft) == pytest.approx(
+            park.wall_distance_ft(bearing), abs=1e-6)
+        assert ha._wall_norm((bx, by)) == pytest.approx(1.0, abs=1e-9)
+        assert tx == pytest.approx(bx)
+        # Either side of a step, where the bearing alone cannot say which.
+        beside = [ha._fence_face_px(bearing + d) for d in (-1e-6, 1e-6)]
+        assert any(by - ty == pytest.approx(face) for face in beside)
     assert ha.BALL_WALL_MARGIN_PX == ha.BALL_RADIUS_PX
     assert ha.FIELDER_WALL_MARGIN_PX == ha.BODY_RADIUS_PX
 
@@ -261,13 +269,13 @@ def _wall_ball(seed):
 
 
 def _wall_frames(anim, after=10):
-    """Frames around the carom: (lift_px, ellipse_d, hidden, wall_hit, ball)."""
+    """Frames around the carom: (lift_px, wall_norm, hidden, wall_hit, ball)."""
     frames = []
     struck = None
     for _t in _play(anim):
         frames.append((
             anim._ball_shadow[1] - anim._ball[1],
-            _ellipse_d(anim._ball_shadow),
+            ha._wall_norm(anim._ball_shadow),
             anim._ball_behind_wall(),
             anim._wall_hit,
             tuple(anim._ball),
@@ -281,7 +289,7 @@ def _wall_frames(anim, after=10):
     return frames, struck
 
 
-def test_a_ball_off_the_wall_strikes_the_face_and_not_the_sky():
+def test_a_ball_off_the_wall_strikes_the_face_and_not_the_sky(every_park):
     """The whole drawn ball has to be *below the drawn rim* when it gets
     there, and stay below it as it comes down the face.
 
@@ -296,9 +304,16 @@ def test_a_ball_off_the_wall_strikes_the_face_and_not_the_sky():
         # frame alone would be a tautology: the old code planted the ball on
         # the grass there, so it read 0 px up — the ball the player saw over
         # the wall was the frame before, still on its arc.
-        for k, (_lift, _d, _hidden, _wall, ball) in enumerate(frames[struck - 1:]):
-            over = _drawn_rim_y(ball[0]) - (ball[1] - ha.BALL_RADIUS_PX)
-            assert over <= 0.0, (
+        #
+        # A fence lower than the ball is drawn wide has no room for it under
+        # the rim, so there it sits on the grass and stands that much over.
+        ground = (frames[struck][4][0], frames[struck][4][1] + frames[struck][0])
+        room = max(0.0, 2 * ha.BALL_RADIUS_PX
+                   - ha._fence_face_px(ha._field_bearing(ground)))
+        for k, (lift, _d, _hidden, _wall, ball) in enumerate(frames[struck - 1:]):
+            over = (_drawn_rim_y((ball[0], ball[1] + lift))
+                    - (ball[1] - ha.BALL_RADIUS_PX))
+            assert over <= room, (
                 f"seed {seed}: frame {k - 1} from impact, the ball's top edge "
                 f"is {over:.1f} px over the drawn rim")
 
@@ -319,13 +334,15 @@ def test_a_ball_off_the_wall_is_still_drawn_as_a_fly_ball():
         anim = _wall_ball(seed)
         apex_ft = ball_flight.apex_height_ft(anim.launch_deg, anim._carry_ft)
         drawn = max(anim._flight_lift_px(i / 400.0) for i in range(401))
-        # The radius correction, and only the radius correction.
-        assert 0.7 <= anim._fence_lift_scale <= 1.0, anim._fence_lift_scale
-        assert drawn == pytest.approx(
-            apex_ft * ha.FT_TO_PX_Y * anim._fence_lift_scale, rel=1e-3)
+        # The radius correction, and only the radius correction: no more than
+        # the ball is wide at the fence, and so less than that at the apex.
+        _at, shift = anim._fence_lift
+        assert -2 * ha.BALL_RADIUS_PX <= shift <= 0.0, shift
+        apex_px = apex_ft * ha.FT_TO_PX_Y
+        assert apex_px + shift - 0.01 <= drawn <= apex_px + 0.01
         # Still unmistakably a fly ball: several times over the rim it is
         # about to come down onto.
-        assert drawn > 3.0 * ha.WALL_FACE_HEIGHT_PX, drawn
+        assert drawn > 3.0 * park.FENCE_HEIGHT_FT * ha.FT_TO_PX_Y, drawn
 
 
 def test_where_it_strikes_the_face_is_where_the_verdict_had_it():
@@ -348,10 +365,11 @@ def test_where_it_strikes_the_face_is_where_the_verdict_had_it():
         assert park.fence_verdict(_WALL_BALL_LAUNCH_DEG, ev,
                                   field_rad) == park.OFF_THE_WALL
         lifts.append(anim._wall_impact_lift_px())
-    assert 0.0 <= lifts[0] < lifts[1] < lifts[2] <= ha.WALL_IMPACT_MAX_LIFT_PX
+    assert (0.0 <= lifts[0] < lifts[1] < lifts[2]
+            <= ha._wall_impact_max_lift_px(field_rad))
 
 
-def test_the_ball_never_teleports_at_the_wall():
+def test_the_ball_never_teleports_at_the_wall(every_park):
     """The visible artifact, measured directly: how far the drawn ball can
     move *downward* in a single frame, and how far it can move at all on
     the frame it strikes the fence."""
@@ -410,7 +428,7 @@ def test_a_ball_that_hops_into_the_fence_falls_down_it():
 
     # Put it just short of the holding line along its own bearing, then step
     # it into the fence.
-    s = ha.BALL_WALL_LIMIT_NORM * 0.9995 / _ellipse_d(anim._ball_pos)
+    s = ha.BALL_WALL_LIMIT_NORM * 0.9995 / ha._wall_norm(anim._ball_pos)
     anim._ball_pos = [ha.HOME[0] + (anim._ball_pos[0] - ha.HOME[0]) * s,
                       ha.HOME[1] + (anim._ball_pos[1] - ha.HOME[1]) * s]
     hop_lift = anim._current_bounce_lift(tau + 16)
@@ -442,7 +460,8 @@ def _home_run_ev(spray_deg, launch_deg):
 @pytest.mark.parametrize("launch_deg", [24.0, 32.0, 45.0])
 @pytest.mark.parametrize("spray_deg", [-40.0, -15.0, 0.0, 20.0, 40.0])
 @pytest.mark.parametrize("extra_mph", [0.01, 8.0])
-def test_a_home_run_is_drawn_over_the_rim(launch_deg, spray_deg, extra_mph):
+def test_a_home_run_is_drawn_over_the_rim(launch_deg, spray_deg, extra_mph,
+                                          every_park):
     """The mirror of the wall ball: on the frame its ground point reaches the
     fence, the whole drawn ball is above the drawn rim. Before the fence
     stood on the ellipse this held by accident — the rim *was* the ellipse —
@@ -455,7 +474,8 @@ def test_a_home_run_is_drawn_over_the_rim(launch_deg, spray_deg, extra_mph):
                         launch_deg=launch_deg, ev_mph=ev)
     for _t in _play(anim):
         if ha._point_outside_wall(anim._ball_shadow):
-            clear = _drawn_rim_y(anim._ball[0]) - (anim._ball[1] + ha.BALL_RADIUS_PX)
+            clear = (_drawn_rim_y(anim._ball_shadow)
+                     - (anim._ball[1] + ha.BALL_RADIUS_PX))
             # One frame's sampling: the crossing frame is taken just after
             # the crossing, on the way down.
             assert clear >= -0.5, (
@@ -464,7 +484,7 @@ def test_a_home_run_is_drawn_over_the_rim(launch_deg, spray_deg, extra_mph):
     raise AssertionError("the home run never reached the fence")
 
 
-def test_the_ball_is_never_hidden_on_its_way_to_the_wall():
+def test_the_ball_is_never_hidden_on_its_way_to_the_wall(every_park):
     """Nothing in the park may be hidden by the out-of-the-park test.
 
     Two things did it. `_point_outside_wall` drew the boundary at
@@ -478,13 +498,13 @@ def test_the_ball_is_never_hidden_on_its_way_to_the_wall():
     for seed in range(40):
         anim = _wall_ball(seed)
         frames, struck = _wall_frames(anim, after=40)
-        for k, (lift, ellipse_d, hidden, _wall, _ball) in enumerate(frames):
+        for k, (lift, norm, hidden, _wall, _ball) in enumerate(frames):
             assert not hidden, (
                 f"seed {seed}: ball hidden at frame {k} "
-                f"(d={ellipse_d:.4f}, lift={lift:.1f}, struck at {struck})")
+                f"(d={norm:.4f}, lift={lift:.1f}, struck at {struck})")
 
 
-def test_the_impact_point_is_the_line_a_live_ball_is_held_at():
+def test_the_impact_point_is_the_line_a_live_ball_is_held_at(every_park):
     """One line, one expression of it. The carom point and the containment
     step have to agree, or `_step_ball_on_ground` shoves the ball again on
     the next frame and `_point_outside_wall` disagrees about which side of
@@ -492,10 +512,8 @@ def test_the_impact_point_is_the_line_a_live_ball_is_held_at():
     for seed in range(20):
         anim = _wall_ball(seed)
         _frames, _struck = _wall_frames(anim, after=0)
-        dx = anim._hit_end[0] - ha.HOME[0]
-        dy = ha.HOME[1] - anim._hit_end[1]
-        d = math.hypot(dx / ha.WALL_SEMI_X, dy / ha.WALL_SEMI_Y)
-        assert d == pytest.approx(ha.BALL_WALL_LIMIT_NORM, abs=1e-9)
+        assert ha._wall_norm(anim._hit_end) == pytest.approx(
+            ha.BALL_WALL_LIMIT_NORM, abs=1e-9)
 
 
 def test_the_ball_comes_down_off_the_wall_under_gravity():

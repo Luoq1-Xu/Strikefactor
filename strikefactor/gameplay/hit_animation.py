@@ -205,36 +205,28 @@ ROLES = list(FIELDER_HOMES.keys())
 INFIELD_ROLES = ["1B", "2B", "SS", "3B"]
 OUTFIELD_ROLES = ["LF", "CF", "RF"]
 
-# Outfield wall — elliptical in real feet (330 ft along foul lines, 400 ft to
-# CF), then projected anisotropically. The render semi-axes inherit the same
-# x-stretch / y-foreshortening as everything else, so the wall ends up ~1220
-# px wide × 440 px tall — a flat arc spanning most of the screen width, sitting
-# just inside the 1280 px frame. The polar render radius at screen-angle θ
-# (from +x axis) is r(θ) = a·b / √((b·cosθ)² + (a·sinθ)²), evaluated against
-# the rendered semi-axes below.
-# The two semi-axes live in `park` now, in real feet, because the fence had to
-# stop being a rendering detail: `park.fence_verdict` decides home runs off it,
-# so the wall the verdict is computed against and the wall that gets drawn have
-# to be one wall. Scaling an ellipse along its own axes leaves it that ellipse,
-# so the polar radius below and `park.wall_distance_ft` agree at every bearing
-# by construction.
-WALL_FT_X = park.FOUL_LINE_SEMI_FT
-WALL_FT_Y = park.CENTRE_FIELD_FT
-WALL_SEMI_X = WALL_FT_X * FT_TO_PX_X   # ≈ 611 px
-WALL_SEMI_Y = WALL_FT_Y * FT_TO_PX_Y   # ≈ 440 px
+# The outfield wall is `park`'s, in real feet, projected with the same
+# x-stretch / y-foreshortening as everything else. The neutral park's comes out
+# ~940 px wide between the poles × 440 px deep. `park.fence_verdict` decides
+# home runs off it, so the wall the verdict is computed against and the wall
+# that gets drawn have to be one wall: `_wall_r_at` and `_wall_norm` are the
+# two questions this file asks of it, and both go through
+# `park.wall_distance_ft`.
 
-# How high the fence is, and so how tall its face is drawn. **It is the
-# verdict's fence**, `park.FENCE_HEIGHT_FT`, raised by the same vertical scale
-# a ball's lift is drawn with (`_ball_behind_wall`, GLOVE_REACH_FT). It used to
-# be a separate 10 ft here and a hand-tuned 11 px face, against the 8 ft
-# `park.fence_verdict` decides home runs by — so a ball clearing the real fence
-# by a foot could be drawn passing *through* the drawn one.
-WALL_HEIGHT_FT = park.FENCE_HEIGHT_FT
-# The fence face is the band between where it meets the grass — **the
-# ellipse**, `park.wall_distance_ft` — and its top, this many pixels up the
-# screen. See `_wall_geometry` for why it stands on the ellipse rather than
-# hanging in front of it.
-WALL_FACE_HEIGHT_PX = WALL_HEIGHT_FT * FT_TO_PX_Y
+
+def _fence_face_px(field_rad):
+    """How tall the fence's face is drawn at a real-field bearing.
+
+    **It is the verdict's fence**, `park.fence_height_ft`, raised by the same
+    vertical scale a ball's lift is drawn with (`_ball_behind_wall`,
+    GLOVE_REACH_FT). It used to be a separate 10 ft here and a hand-tuned 11 px
+    face, against the 8 ft `park.fence_verdict` decided home runs by — so a
+    ball clearing the real fence by a foot could be drawn passing *through*
+    the drawn one. The face is the band between where the fence meets the
+    grass and its top, this many pixels up the screen: see `_wall_geometry`.
+    """
+    return park.fence_height_ft(field_rad) * FT_TO_PX_Y
+
 
 # Foul pole vertical pixel height above the wall corner. Bright accent
 # against the dark field — reads unambiguously as "foul pole."
@@ -478,28 +470,27 @@ LANDING_WALL_MARGIN_PX  = 25
 # How far in front of the fence a live ball's centre is held: the drawn
 # ball's radius (BALL_RADIUS_PX), so the ball is drawn *touching* the face.
 # It was 8 px when the fence's base was drawn 11 px in front of the
-# ellipse, which put the holding line on the drawn face; with the fence
-# standing on the ellipse, 8 px would carom the ball off empty grass a few
+# wall's line, which put the holding line on the drawn face; with the fence
+# standing on that line, 8 px would carom the ball off empty grass a few
 # feet short of the wall.
 BALL_WALL_MARGIN_PX     = 3
-# The ball's margin in normalized-ellipse units — √((dx/a)² + (dy/b)²),
-# which is 1 on the wall — since that is the form the containment step
-# works in. This is the line a live ball is *held* at, and every place
-# that puts a ball against the fence has to use this one expression of
-# it: written as a radial `wall_r - BALL_WALL_MARGIN_PX` instead it is a
-# different line at every angle but dead centre, because the ellipse's
-# radius runs 440–611 px while the normalization is against the smaller
-# semi-axis. `_maybe_trigger_in_flight_wall_impact` did exactly that, and
-# so parked the ball a shade *outside* the boundary on every carom that
-# was not to straightaway centre.
+# The ball's margin as a fraction of the way to the wall (`_wall_norm`, which
+# is 1 on it), since that is the form the containment step works in. This is
+# the line a live ball is *held* at, and every place that puts a ball against
+# the fence has to use this one expression of it: written as a radial
+# `wall_r - BALL_WALL_MARGIN_PX` instead it is a different line at every angle
+# but one, because the wall's radius on screen varies and this fraction does
+# not. `_maybe_trigger_in_flight_wall_impact` did exactly that, and so parked
+# the ball a shade *outside* the boundary on every carom that was not to
+# straightaway centre. The fraction is the margin at 400 ft to centre, and
+# comes to within a pixel of it anywhere on any park's wall.
 #
 # It is deliberately *not* the boundary of the park — see
 # `_point_outside_wall`, which tests the fence itself.
-BALL_WALL_LIMIT_NORM    = 1.0 - BALL_WALL_MARGIN_PX / min(WALL_SEMI_X,
-                                                          WALL_SEMI_Y)
+BALL_WALL_LIMIT_NORM    = 1.0 - BALL_WALL_MARGIN_PX / (400.0 * FT_TO_PX_Y)
 # Fielder containment lives with the fielder constants
 # (FIELDER_WALL_MARGIN_PX, below BODY_RADIUS_PX). The fence's height is
-# WALL_HEIGHT_FT, beside the wall's semi-axes.
+# `park.fence_height_ft`, drawn by `_fence_face_px`.
 # Coefficient of restitution for wall contact during the rolling phase.
 # Real ball-on-padded-wall COR is ~0.45–0.55; we run a bit under that
 # (0.45) so a screamer still loses meaningful energy on impact but
@@ -550,8 +541,8 @@ WALL_BOUNCE_RESTITUTION = 0.45
 # How far up the fence face a ball off the wall strikes it is **not solved
 # for any more** — it is `_flight_height_ft` at the fence, which is the number
 # `park.fence_verdict` already compared with the fence to call it a wall ball.
-# What survives is the drawn ball's own radius: WALL_IMPACT_MAX_LIFT_PX and its
-# home-run mirror HR_FENCE_MIN_LIFT_PX, defined beside BALL_RADIUS_PX because
+# What survives is the drawn ball's own radius: `_wall_impact_max_lift_px` and
+# its home-run mirror `_hr_fence_min_lift_px`, defined below BALL_RADIUS_PX because
 # they are stated in terms of the sprite rather than the flight.
 #
 # Three generations reached that: `WALL_HIT_FLY_PEAK_SCALE = 0.60`, a scale on
@@ -570,12 +561,12 @@ WALL_BOUNCE_RESTITUTION = 0.45
 # time, not the path.
 #
 # **That fix measured against the wrong fence, and the artifact survived
-# it.** It bounded the lift at the moment the shadow reached the ellipse,
-# but the ellipse was drawn as the fence's *top* edge, with the face hanging
+# it.** It bounded the lift at the moment the shadow reached the wall's line,
+# but that line was drawn as the fence's *top* edge, with the face hanging
 # 11 px in front of it — so any lift at all put the ball above the drawn
 # rim. Measured against the drawing, 98% of wall balls were still drawn a
 # median 9 px over the top of the fence at impact, and jumped 9 px in one
-# frame to the containment line. The fence now stands on the ellipse (see
+# frame to the containment line. The fence now stands on that line (see
 # `_wall_geometry`), and `tests/test_wall_containment.py` measures the ball
 # against `_wall_geometry()` itself rather than against a restatement of it.
 #
@@ -869,10 +860,10 @@ ERROR_MARK_COLOR        = outcomes.ERROR_COLOR
 # the field — a fielder running at a ball that leaves the park is what
 # a fielder does — it is only the body that isn't.
 #
-# The ellipse is where the fence meets the grass (see `_wall_geometry`), so
-# the body radius alone puts a fielder's marker against the base of the
-# fence. It used to add WALL_FACE_HEIGHT_PX on top, back when the ellipse
-# was drawn as the fence's *top* and its base sat that far in front of it.
+# The wall's line is where the fence meets the grass (see `_wall_geometry`),
+# so the body radius alone puts a fielder's marker against the base of the
+# fence. It used to add the face's height on top, back when that line was
+# drawn as the fence's *top* and its base sat that far in front of it.
 FIELDER_WALL_MARGIN_PX  = BODY_RADIUS_PX
 
 # Ball sprite. Deliberately *not* to scale: a real baseball is ~0.24 ft
@@ -907,8 +898,14 @@ BALL_SHADOW_H_PX        = 3
 # without them a wall-scraping home run — whose carry ends a few feet past
 # the fence, where a sine has almost no height left — is drawn going
 # *through* the face, and a wall ball can be drawn over it.
-WALL_IMPACT_MAX_LIFT_PX = WALL_FACE_HEIGHT_PX - BALL_RADIUS_PX
-HR_FENCE_MIN_LIFT_PX    = WALL_FACE_HEIGHT_PX + BALL_RADIUS_PX
+def _wall_impact_max_lift_px(field_rad):
+    return max(0.0, _fence_face_px(field_rad) - BALL_RADIUS_PX)
+
+
+def _hr_fence_min_lift_px(field_rad):
+    return _fence_face_px(field_rad) + BALL_RADIUS_PX
+
+
 # How far *past* the fence a home run's rim clearance is solved for, in real
 # feet of path. The animation samples the flight once a frame, so the frame on
 # which the ball is seen to cross the fence is up to one frame's travel beyond
@@ -1173,19 +1170,32 @@ def _grounder_peaks(quality, distance_px=None):
 
 
 def _wall_r_at(angle):
-    """Polar wall radius (px) at angle `angle` (radians, from +x axis CCW),
-    for the elliptical outfield wall. Used both for landing clamps and for
-    placing fielders / HR landings relative to the wall.
+    """Polar wall radius (px) at *screen* angle `angle` (radians, from +x axis
+    CCW). Used both for landing clamps and for placing fielders / HR landings
+    relative to the wall.
     """
-    cos_a = math.cos(angle)
-    sin_a = math.sin(angle)
-    return WALL_SEMI_X * WALL_SEMI_Y / math.hypot(WALL_SEMI_Y * cos_a,
-                                                  WALL_SEMI_X * sin_a)
+    ux = math.cos(angle) / FT_TO_PX_X
+    uy = math.sin(angle) / FT_TO_PX_Y
+    return park.wall_distance_ft(math.atan2(uy, ux)) / math.hypot(ux, uy)
+
+
+def _field_bearing(point):
+    """The real-field bearing of a screen point from home plate."""
+    return math.atan2(*reversed(_to_field_ft(point)))
+
+
+def _wall_norm(point):
+    """How far a screen point is toward the wall behind it, as a fraction:
+    0 at home plate, 1 on the wall. The projection is linear, so the fraction
+    is the same in feet and in pixels."""
+    x_ft, y_ft = _to_field_ft(point)
+    return (math.hypot(x_ft, y_ft)
+            / park.wall_distance_ft(math.atan2(y_ft, x_ft)))
 
 
 def _clamp_inside_wall(point, margin):
-    """Clamp a point to inside the elliptical outfield wall, with a margin in
-    pixels measured along the polar radius at that angle.
+    """Clamp a point to inside the outfield wall, with a margin in pixels
+    measured along the polar radius at that angle.
     """
     dx = point[0] - HOME[0]
     dy_math = HOME[1] - point[1]   # +y outward (math convention)
@@ -1223,14 +1233,24 @@ def _point_outside_wall(point):
     (the carry distribution is dominated by wall-scrapers), so a test
     with any slack in it would call half of them still in the park.
     """
-    dx = point[0] - HOME[0]
-    dy_math = HOME[1] - point[1]
-    ellipse_d = math.hypot(dx / WALL_SEMI_X, dy_math / WALL_SEMI_Y)
     # On the line counts as past it. A wall-scraping home run clears by a
     # hair, so a strict `>` leaves those drawn as a white dot in the black
     # beyond the fence, which is the artifact
     # `test_a_home_run_ball_is_gone_once_it_lands` was written for.
-    return ellipse_d >= 1.0
+    return _wall_norm(point) >= 1.0
+
+
+def _wall_normal_px(point):
+    """The unit outward normal of the drawn wall behind a screen point, in
+    pygame's axes (y down). Projected from the way the wall runs rather than
+    from its normal: a stretched line is still that line, a stretched normal
+    is not that line's normal."""
+    x_ft, y_ft = park.active().along_ft(_field_bearing(point))
+    along_x, along_y = x_ft * FT_TO_PX_X, -y_ft * FT_TO_PX_Y
+    length = math.hypot(along_x, along_y)
+    nx, ny = along_y / length, -along_x / length
+    outward = nx * (point[0] - HOME[0]) + ny * (point[1] - HOME[1])
+    return (nx, ny) if outward >= 0.0 else (-nx, -ny)
 
 
 def _polar_point_ft(angle, dist_ft):
@@ -1499,45 +1519,44 @@ def _pick_shape(outcome, batted_ball_type=None, launch_deg=None):
     return weights[-1][0]
 
 
-_FOUL_RAIL_GEOMETRY = None
+# The drawn wall and rail never move once a park is chosen, so each is
+# projected once per park and the same lists reused (pygame.draw does not
+# mutate them).
+_GEOMETRY = {}
+
+
+def _park_geometry(kind, build):
+    key = (kind, park.active().key)
+    if key not in _GEOMETRY:
+        _GEOMETRY[key] = build()
+    return _GEOMETRY[key]
 
 
 def _foul_rail_geometry():
     """The edge of playable foul ground, one screen polyline per side.
 
-    Static like the wall, so it is projected once. The source is
-    `park.foul_rail_ft`, the same boundary `park.foul_ground_verdict` judges
-    a ball against, so the drawn rail and the one a foul fly is caught or lost
-    at are one rail.
+    The source is `park.foul_rail_ft`, the same boundary
+    `park.foul_ground_verdict` judges a ball against, so the drawn rail and
+    the one a foul fly is caught or lost at are one rail.
     """
-    global _FOUL_RAIL_GEOMETRY
-    if _FOUL_RAIL_GEOMETRY is None:
-        _FOUL_RAIL_GEOMETRY = tuple(
-            [_to_screen(x, y) for x, y in park.foul_rail_ft(side)
-             if not _point_outside_wall(_to_screen(x, y))]
-            for side in (+1, -1))
-    return _FOUL_RAIL_GEOMETRY
-
-
-_WALL_GEOMETRY = None
+    return _park_geometry('rail', lambda: tuple(
+        [_to_screen(x, y) for x, y in park.foul_rail_ft(side)
+         if not _point_outside_wall(_to_screen(x, y))]
+        for side in (+1, -1)))
 
 
 def _wall_geometry():
-    """Compute and cache the static outfield-wall geometry.
+    """The outfield wall as drawn: `bot` (where it meets the grass), `top`,
+    and the face between them, from the right-field pole to the left.
 
-    Every point here is anchored to module constants (HOME and the WALL_*
-    semi-axes), so it never changes frame-to-frame. Recomputing the ~97
-    sin/cos samples and the point lists every frame was pure waste; build
-    them once and reuse the same lists (pygame.draw does not mutate them).
+    **The fence stands on `park`'s wall**: `bot` is `park.wall_distance_ft`,
+    and `top` is `_fence_face_px` up the screen from it, the same direction
+    and scale a ball's lift is drawn in. That line is where the fence verdict,
+    the in-flight impact, the containment step and `_point_outside_wall` all
+    put the fence, so this is the only arrangement in which the drawn face is
+    that fence.
 
-    **The fence stands on the ellipse**: `bot` (where it meets the grass)
-    is the ellipse, and `top` is WALL_FACE_HEIGHT_PX up the screen from it,
-    the same direction and scale a ball's lift is drawn in. The ellipse is
-    `park.wall_distance_ft` — where the fence verdict, the in-flight impact,
-    the containment step and `_point_outside_wall` all put the fence — so
-    this is the only arrangement in which the drawn face is that fence.
-
-    It used to be the other way up, with the ellipse as the *top* and the
+    It used to be the other way up, with the line as the *top* and the
     face hanging 11 px in front of it. Every model put the fence ~10 ft
     behind the one on screen, so a ball struck the fence with its ground
     point on the drawn rim and was drawn over the top of it by exactly its
@@ -1545,26 +1564,15 @@ def _wall_geometry():
     then clips back into play" artifact, surviving a fix that had bounded
     the lift correctly against the wrong edge.
     """
-    global _WALL_GEOMETRY
-    if _WALL_GEOMETRY is not None:
-        return _WALL_GEOMETRY
-    hx, hy = HOME
-    foul_t = math.atan2(WALL_FT_X, WALL_FT_Y)
-    samples = 96
-    wall_top_pts = []
-    wall_bot_pts = []
-    for i in range(samples + 1):
-        t = foul_t + (math.pi - 2 * foul_t) * i / samples
-        x = hx + WALL_SEMI_X * math.cos(t)
-        y_base = hy - WALL_SEMI_Y * math.sin(t)
-        wall_top_pts.append((x, y_base - WALL_FACE_HEIGHT_PX))
-        wall_bot_pts.append((x, y_base))
-    _WALL_GEOMETRY = {
-        'top': wall_top_pts,
-        'bot': wall_bot_pts,
-        'face_poly': wall_top_pts + list(reversed(wall_bot_pts)),
-    }
-    return _WALL_GEOMETRY
+    def build():
+        top, bot = [], []
+        for bearing, height_ft in park.active().outline():
+            x, y = _polar_point_ft(bearing, park.wall_distance_ft(bearing))
+            top.append((x, y - height_ft * FT_TO_PX_Y))
+            bot.append((x, y))
+        return {'top': top, 'bot': bot, 'face_poly': top + list(reversed(bot))}
+
+    return _park_geometry('wall', build)
 
 
 @dataclass
@@ -1860,9 +1868,9 @@ class HitAnimation:
         self._flight_end_speed_ratio = 1.0
         # The drawn ball has a radius and the fence's rim is a line; this
         # is the correction that keeps the picture on the side of the rim
-        # the verdict put the ball on. 1.0 unless the ball arrives within a
-        # ball's radius of it. See `_fence_lift_correction`.
-        self._fence_lift_scale = 1.0
+        # the verdict put the ball on, as (path fraction at the fence, pixels
+        # to add there). See `_fence_lift_correction`.
+        self._fence_lift = (1.0, 0.0)
         self._ball_px_per_ft = FT_TO_PX_X
         self._bounces = []
         self._bounces_end_ms = 0.0
@@ -1883,7 +1891,7 @@ class HitAnimation:
         # same draw path and therefore asks `_ball_behind_wall()` about it.
         self._is_wall_candidate = False
 
-        # Set true the first time the rolling ball reflects off the elliptical
+        # Set true the first time the rolling ball reflects off the outfield
         # outfield wall (see _step_ball_on_ground). Drives an XBH override in
         # the HIT classifier — a ball that reaches the wall is, by physical
         # definition, past every OF, so it should never resolve as a single
@@ -2202,6 +2210,23 @@ class HitAnimation:
             self.shape, self.timing_turn_deg, self.handedness_sign)
         nominal_outside_wall = _point_outside_wall(self._hit_end)
 
+        def fence_met(path):
+            """The height of the fence a flight passes, or None if it comes
+            down in front of it."""
+            s = self._path_fraction_at_wall(1.0, path)
+            if s is None:
+                return None
+            x, y = path.point_ft(s)
+            return park.fence_height_ft(math.atan2(y, x))
+
+        # A fair ball has been judged against the fence straight ahead of the
+        # bat, and the bend must not take it to a different one: around the
+        # corner in right at Fenway the wall drops back 40 ft in two degrees,
+        # which would bring a home run down in front of it.
+        judged = nominal_y > 0.0 and _is_fair_field_angle(bearing)
+        fence = fence_met(batted_ball_path.BattedBallPath(bearing, carry_ft, 0.0)
+                          ) if judged else None
+
         # Preserve whichever side of the foul line the nominal landing is on.
         # Backstop pop-ups (negative field y) have no meaningful pole boundary.
         def keeps_classification(path):
@@ -2220,7 +2245,7 @@ class HitAnimation:
                     return False
             if not nominal_outside_wall and _point_outside_wall(end):
                 return False
-            return True
+            return not judged or fence_met(path) == fence
 
         curve = requested
         path = batted_ball_path.BattedBallPath(bearing, carry_ft, curve)
@@ -2340,7 +2365,7 @@ class HitAnimation:
             # Aimed at where the ball would actually have come down, which is
             # past the fence by construction for anything the verdict calls a
             # wall ball. `_maybe_trigger_in_flight_wall_impact` then ends the
-            # flight where the shadow crosses the ellipse.
+            # flight where the shadow reaches the wall.
             #
             # This branch used to run its own line-versus-gap lottery and then
             # pick the *side* with `random.choice((-1, 1))` — so which way a
@@ -2366,8 +2391,8 @@ class HitAnimation:
         # **Nothing sets an arc peak here.** An airborne ball's height is
         # `_flight_height_ft`, off the launch angle and the carry this ball
         # already has. The correction that keeps the drawn ball on the right
-        # side of the fence's rim is one scale, solved below.
-        self._fence_lift_scale = self._fence_lift_correction()
+        # side of the fence's rim is one shift, solved below.
+        self._fence_lift = self._fence_lift_correction()
 
         if self.shape == "GROUNDER":  # peaks vary with contact quality. Distance to
             # the landing point scales the bounce count (one hop per
@@ -2417,7 +2442,7 @@ class HitAnimation:
         if outcome == "HOME RUN":
             # Closest OF runs back toward the wall along the ball's bearing,
             # stopping ~30 px in front of the wall. Use the polar wall
-            # radius at that angle so the stop point sits on the elliptical
+            # radius at that angle so the stop point sits on the
             # warning track regardless of where the HR is going (lines vs.
             # CF have different wall depths).
             primary = self._closest_role_in(OUTFIELD_ROLES, self._hit_end)
@@ -3636,7 +3661,7 @@ class HitAnimation:
         if not _point_outside_wall(self._ball_shadow):
             return False
         lift_px = self._ball_shadow[1] - self._ball[1]
-        return lift_px < WALL_HEIGHT_FT * FT_TO_PX_Y
+        return lift_px < _fence_face_px(_field_bearing(self._ball_shadow))
 
     def _contain_fielders(self):
         """Keep every defender inside the outfield wall.
@@ -3806,26 +3831,26 @@ class HitAnimation:
         """When the ball reaches path fraction `s`, as a time fraction."""
         return _decel_time_fraction(s, self._flight_end_speed_ratio)
 
-    def _path_fraction_at_wall(self, norm):
-        """Path fraction at which the flight's ground point first reaches
-        `norm` in normalized-ellipse units, or None if it never does.
+    def _path_fraction_at_wall(self, norm, path=None):
+        """Path fraction at which a flight's ground point first reaches `norm`
+        of the way to the wall (`_wall_norm`), or None if it never does. This
+        ball's own flight unless `path` is given.
 
         Bisected on the flight path itself rather than read off as
         `wall_r / dist` along a straight line: the path curves with
         sidespin, and near the end of a sine arc a small error in *where*
         the crossing is becomes a large one in the height there.
         """
-        def ellipse_d(s):
-            x, y = self._flight_ground_point(s)
-            return math.hypot((x - HOME[0]) / WALL_SEMI_X,
-                              (HOME[1] - y) / WALL_SEMI_Y)
+        def wall_norm(s):
+            return _wall_norm(self._flight_ground_point(s) if path is None
+                              else _to_screen(*path.point_ft(s)))
 
-        if ellipse_d(1.0) < norm:
+        if wall_norm(1.0) < norm:
             return None
         lo, hi = 0.0, 1.0
         for _ in range(40):
             mid = 0.5 * (lo + hi)
-            if ellipse_d(mid) < norm:
+            if wall_norm(mid) < norm:
                 lo = mid
             else:
                 hi = mid
@@ -3875,42 +3900,42 @@ class HitAnimation:
             max(0.0, min(1.0, progress)) * self._carry_ft)
 
     def _flight_lift_px(self, progress):
-        """`_flight_height_ft` in drawn pixels — the one seam it crosses."""
-        return (max(0.0, self._flight_height_ft(progress)) * FT_TO_PX_Y
-                * self._fence_lift_scale)
+        """`_flight_height_ft` in drawn pixels — the one seam it crosses —
+        with whatever `_fence_lift_correction` asks for by the fence."""
+        at, shift_px = self._fence_lift
+        return max(0.0, max(0.0, self._flight_height_ft(progress)) * FT_TO_PX_Y
+                   + shift_px * batted_flight.rim_shift_share(progress, at))
 
     def _fence_lift_correction(self):
         """The drawn ball has a radius; the fence's rim is a line.
 
         `park.fence_verdict` has already put this ball on one side of that
         rim, off its physical height at the fence. What it cannot know is that
-        the ball is drawn as 3 px of radius on a 13.2 px face — so a home run
-        clearing by inches draws its *bottom* edge under the rim, and a ball
-        off the wall arriving 11 ft up draws its *top* edge over it. The
-        picture contradicting a verdict that is correct.
+        the ball is drawn as 3 px of radius on a face 13 px tall, or 4 px at
+        the lowest — so a home run clearing by inches draws its *bottom* edge
+        under the rim, and a ball off the wall arriving just under it draws
+        its *top* edge over it. The picture contradicting a verdict that is
+        correct.
 
-        One scale on the whole arc, solved at the fence, so the arc keeps
-        its shape. It is 1.0 unless the ball arrives within about a ball's
-        radius of the rim, which is the only place either bound can bite.
-
-        It replaced two solves against the *sine*: `_home_run_peak_floor`,
-        which raised the peak, and `_wall_impact_landing_phase`, which moved
-        where the arc came down. Both existed because the drawn arc and the
-        physical trajectory were unrelated, so how high the ball was at the
-        fence was whatever the arc happened to give — measured over 162 wall
-        balls, 54% were drawn *above* the rim as they struck it. Neither is
-        needed against an arc whose height at the fence is the verdict's
-        own number, and neither has to wait for `_flight_end_speed_ratio`:
-        a sine's height at the fence depended on *when* the ball got there,
-        and an arc in the path does not.
+        Returned as `(path fraction at the fence, pixels to add there)`, and
+        spread along the flight by `batted_flight.rim_shift_share`, so it is a
+        few pixels anywhere on the arc and nothing at all unless the ball arrives within about a ball's
+        radius of the rim. It used to be a *scale* on the whole arc, which was
+        the same few pixels at the fence and many more at the apex: under a
+        3.5 ft rail it drew a fly ball at a fifth of its height, and the catch
+        gate reads how high the ball is drawn.
         """
+        nothing = (1.0, 0.0)
         home_run = self.outcome == "HOME RUN"
         if not home_run and not self._is_wall_candidate:
-            return 1.0
+            return nothing
         s = self._path_fraction_at_wall(1.0 if home_run
                                         else BALL_WALL_LIMIT_NORM)
         if s is None:
-            return 1.0
+            return nothing
+        # The fence it meets there, which on a wall that steps up or down
+        # need not be the one straight ahead of the bat.
+        bearing = _field_bearing(self._flight_ground_point(s))
         if home_run:
             # A frame past the crossing, not the crossing: see
             # HR_RIM_CLEARANCE_FT. The wall ball needs no such margin — its
@@ -3918,11 +3943,9 @@ class HitAnimation:
             # the frame after.
             s = min(1.0, s + HR_RIM_CLEARANCE_FT / max(1e-6, self._carry_ft))
         lift = max(0.0, self._flight_height_ft(s)) * FT_TO_PX_Y
-        if lift <= 1e-6:
-            return 1.0
         if home_run:
-            return max(1.0, HR_FENCE_MIN_LIFT_PX / lift)
-        return min(1.0, WALL_IMPACT_MAX_LIFT_PX / lift)
+            return s, max(0.0, _hr_fence_min_lift_px(bearing) - lift)
+        return s, min(0.0, _wall_impact_max_lift_px(bearing) - lift)
 
     def _wall_impact_lift_px(self):
         """How far up the drawn face this ball strikes the fence.
@@ -3938,10 +3961,11 @@ class HitAnimation:
         and `height_at_distance_ft`; it is `_flight_height_ft` now, because
         this is a question about the arc and the arc is that function.
         """
-        wall_ft = park.wall_distance_ft(_fair_field_angle(self.spray_field_rad))
+        bearing = _fair_field_angle(self.spray_field_rad)
+        wall_ft = park.wall_distance_ft(bearing)
         lift_px = max(0.0, self._flight_height_ft(
             wall_ft / self._carry_ft)) * FT_TO_PX_Y
-        return min(lift_px, WALL_IMPACT_MAX_LIFT_PX)
+        return min(lift_px, _wall_impact_max_lift_px(bearing))
 
     def _fielded_ft(self):
         """Where the ball was actually gloved, in feet from home.
@@ -3998,7 +4022,7 @@ class HitAnimation:
         reached the wall — a median 2.3 px, up to 5.7, straight down.
 
         It hits the wall several feet up (bounded by
-        WALL_IMPACT_MAX_LIFT_PX) and has to get to the grass. Planting
+        `_wall_impact_max_lift_px`) and has to get to the grass. Planting
         it there in the same frame is a jump downward at the exact moment
         the viewer is watching the carom — the last of the reported
         abruptness, and the part that survives even once the ball is no
@@ -4043,7 +4067,7 @@ class HitAnimation:
         decelerating, so the naive v²/2a used to under-predict by most of
         the remaining travel and parked the chasing outfielder well short
         of where the ball was actually going. Clamped inside the
-        elliptical wall so a long chase target doesn't sit in geometry the
+        outfield wall so a long chase target doesn't sit in geometry the
         fielder can't reach.
 
         Used as the chaser's target instead of the live ball position —
@@ -4200,7 +4224,7 @@ class HitAnimation:
         * **Friction**, but *only while the ball is on the ground*. It used
           to run through the hops as well, which braked the ball while it
           was several feet in the air and is most of why it died so fast.
-        * **The wall**: reflect the velocity component along the ellipse's
+        * **The wall**: reflect the velocity component along the wall's
           outward normal (not the radial direction — the two only coincide
           for a circle), with restitution < 1 so a hard double caroms back
           toward the chasing fielder with reduced speed.
@@ -4212,32 +4236,17 @@ class HitAnimation:
             self._ball_pos, self._ball_v, self._bounces_completed,
             tau_ms, dt_ms)
 
-        # Wall containment for the elliptical wall. Normalized ellipse
-        # distance is √((dx/a)² + (dy/b)²); =1 on the wall, <1 inside.
+        # Wall containment, in fractions of the way to the wall.
         dx = self._ball_pos[0] - HOME[0]
         dy_pyg = self._ball_pos[1] - HOME[1]      # pygame y (down +)
-        dy_math = -dy_pyg                          # math y (up +)
-        a = WALL_SEMI_X
-        b = WALL_SEMI_Y
-        ellipse_d = math.hypot(dx / a, dy_math / b)
-        if ellipse_d <= 0:
-            return
+        norm = _wall_norm(self._ball_pos)
         # Shared with `_point_outside_wall`, which is the test for whether
         # the wall is hiding the ball from the camera — the line the ball
         # is held at and the line past which it is out of the park have to
         # be the same line.
         limit = BALL_WALL_LIMIT_NORM
-        if ellipse_d > limit:
-            # Outward normal at this point is the ellipse-equation gradient
-            # ∝ (dx/a², dy_math/b²); normalize, then flip y for pygame.
-            nx_m = dx / (a * a)
-            ny_m = dy_math / (b * b)
-            nm = math.hypot(nx_m, ny_m)
-            if nm > 0:
-                nx_m /= nm
-                ny_m /= nm
-            nx_p = nx_m
-            ny_p = -ny_m
+        if norm > limit:
+            nx_p, ny_p = _wall_normal_px(self._ball_pos)
             v_outward = self._ball_v[0] * nx_p + self._ball_v[1] * ny_p
             if v_outward > 0:
                 # Record the impact for HIT classification — any ball that
@@ -4260,9 +4269,8 @@ class HitAnimation:
                 lift_px = self._current_bounce_lift(tau_ms)
                 self._end_hopping()
                 self._begin_wall_drop(lift_px, start_ms=tau_ms)
-            # Pull ball back inside: scale toward home along the radial line
-            # in ellipse-normalized space (linear in pygame coords too).
-            s = limit / ellipse_d
+            # Pull ball back inside, straight in toward home.
+            s = limit / norm
             self._ball_pos[0] = HOME[0] + dx * s
             self._ball_pos[1] = HOME[1] + dy_pyg * s
 
@@ -4281,25 +4289,18 @@ class HitAnimation:
         ball when it strikes the wall, instead of letting the arc
         continue all the way to its (past-the-wall) landing point.
         """
-        sx = self._ball_shadow[0]
-        sy = self._ball_shadow[1]
-        dx = sx - HOME[0]
-        dy_math = HOME[1] - sy   # math convention (+y outward)
-        if dx == 0 and dy_math == 0:
-            return
         # Fires on the line the impact point is placed on, not on the fence
         # behind it. Triggered at the fence, the ball was pulled back in to
         # that line on the frame it struck — a visible jump toward the camera
         # at the one moment the viewer is watching, which was 8-11 px when the
         # line sat 8 px in. Now the only correction is the part of one frame's
         # travel that overshot it.
-        if math.hypot(dx / WALL_SEMI_X, dy_math / WALL_SEMI_Y) < BALL_WALL_LIMIT_NORM:
+        norm = _wall_norm(self._ball_shadow)
+        if norm < BALL_WALL_LIMIT_NORM:
             return
-        angle = math.atan2(dy_math, dx)
-        wall_r = _wall_r_at(angle)
 
         # How far up the face the ball hit. Bounded by
-        # WALL_IMPACT_MAX_LIFT_PX, and read off the frame rather than
+        # `_wall_impact_max_lift_px`, and read off the frame rather than
         # re-derived, so the drop below starts from exactly where the ball
         # was last drawn.
         impact_lift_px = max(0.0, self._ball_shadow[1] - self._ball[1])
@@ -4308,19 +4309,18 @@ class HitAnimation:
         # line a live ball is held at so the ball renders touching the face
         # rather than embedded in it.
         #
-        # That line is BALL_WALL_LIMIT_NORM, in normalized-ellipse units.
+        # That line is BALL_WALL_LIMIT_NORM, a fraction of the way out.
         # This used to subtract BALL_WALL_MARGIN_PX from the *radius*,
-        # which is the same line only at dead centre field: the ellipse's
-        # radius runs 440–611 px, so 8 px off it is a smaller normalized
-        # bite than 8 px off the 440 the constant normalizes against, and
+        # which is the same line only at dead centre field: the wall's
+        # radius on screen varies, so 8 px off it is a smaller bite
+        # than 8 px off the 440 the constant is stated against, and
         # the impact point therefore landed *outside* the boundary at
         # every other angle. `_point_outside_wall` then called it out of
         # the park and `_ball_behind_wall` hid the ball on the very frame
         # it struck the wall, on every carom — which is the other half of
         # "it clips and abruptly appears back in play".
-        impact_r = wall_r * BALL_WALL_LIMIT_NORM
-        impact_x = HOME[0] + impact_r * math.cos(angle)
-        impact_y = HOME[1] - impact_r * math.sin(angle)
+        impact_x, impact_y = _lerp(HOME, self._ball_shadow,
+                                   BALL_WALL_LIMIT_NORM / norm)
         self._hit_end = (impact_x, impact_y)
 
         # Initialize the on-ground physics at the ball's landing speed,

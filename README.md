@@ -37,7 +37,7 @@ originals are left where they were.
 
 ### How to Play
 1. **Choose your mode** - Select Arcade, GameDay or Sandbox from the main menu
-2. **Choose your opponent** - Select which pitcher you want to face
+2. **Choose your opponent and ballpark** - Left/Right turn through the pitchers, Up/Down through the parks
 3. **Watch the pitch** - Follow the ball as it flies toward home plate
 4. **Time your swing** - Move your mouse cursor to where you think the ball will be
 5. **Make contact** - Press **W** for a contact swing or **E** for a power swing at just the right moment
@@ -76,6 +76,21 @@ You come up in the bottom of the ninth against a random pitcher, needing one or 
 - The winning run ends it as a walk-off; the third out loses it
 - Wins in a row build a streak, kept separately for each difficulty
 - Leaving a scenario after its first pitch counts as a loss
+
+## 🏟️ Ballparks
+
+The outfield wall decides home runs, balls off the wall and how far a fielder can go back, so each park plays differently:
+
+| Park | Left | Centre | Right | What stands out |
+|---|---|---|---|---|
+| Neutral Park | 360 | 400 | 360 | Symmetrical, with a 12 ft fence all the way round |
+| Fenway Park | 310 | 390 | 302 | The 37 ft Green Monster in left, a 420 ft triangle, a low rail in right |
+| Yankee Stadium | 318 | 408 | 314 | A short porch in right |
+| Dodger Stadium | 330 | 395 | 330 | Symmetrical, with a 4 ft rail in each corner |
+| Oracle Park | 339 | 391 | 309 | A 24 ft wall in right and 415 ft in Triples Alley |
+| Daikin Park | 315 | 409 | 326 | The Crawford Boxes, close behind a 19 ft wall in left |
+
+The real parks are shorter down the lines than the neutral one and give up more home runs. The park you pick is kept for every mode until you change it; a GameDay game finishes in the park it started in.
 
 ## ⚾ Pitchers
 
