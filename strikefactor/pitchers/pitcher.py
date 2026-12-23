@@ -819,6 +819,13 @@ class Pitcher:
         """Remove fatigue stats reference."""
         self._fatigue_stats = None
 
+    def get_timing_ease(self):
+        """What the batter's timing window is multiplied by: above 1.0 off an
+        arm that has not recovered from its last game (`gameplay.rest`)."""
+        if self._fatigue_stats is None:
+            return 1.0
+        return self._fatigue_stats.get_timing_ease()
+
     def get_fatigue_modifiers(self):
         """Get current fatigue modifiers (velocity_mult, movement_mult, mistake_chance).
         Returns (1.0, 1.0, 0.0) if no fatigue stats attached."""

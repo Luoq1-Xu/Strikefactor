@@ -74,6 +74,9 @@ class HitOutcomeManager:
         self.score_keeper = score_keeper
         self.sound_manager = sound_manager
         self.settings_manager = settings_manager
+        # The arm on the mound's own share of the timing window: above 1.0 when
+        # he is on short rest. `PitchSimulation` sets it for every pitch.
+        self.timing_ease = 1.0
         self.hit_type = 0
         self.ishomerun = ''
         self.momentum_bonus = 0.0  # Set by gameday mode for hot streak
@@ -273,8 +276,9 @@ class HitOutcomeManager:
         """
         multipliers = self._get_difficulty_multipliers()
         return (multipliers["contact_zone_size"],
-                multipliers["power_timing_window" if swing_type == 2
-                            else "contact_timing_window"])
+                self.timing_ease
+                * multipliers["power_timing_window" if swing_type == 2
+                              else "contact_timing_window"])
 
     def aim_assist(self):
         """The in-swing aim adjustment in force, as a fraction of the error.

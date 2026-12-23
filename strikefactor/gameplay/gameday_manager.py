@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Tuple
 # keep working.
 from strikefactor import outcomes, paths
 from strikefactor.config import ALL_PITCHERS, get_path
-from strikefactor.gameplay import park
+from strikefactor.gameplay import park, rest
 from strikefactor.helpers import ScoreKeeper
 from strikefactor.utils.io import atomic_write_json
 
@@ -62,6 +62,12 @@ def _load_pitcher_attributes() -> dict:
 
 PITCHER_ATTRS = _load_pitcher_attributes()
 
+
+# The opponent's arms are the pitchers on the field, who have no entry there.
+# These are the pitch counts its manager goes to the bullpen at
+# (`should_consider_relief_pitcher`).
+_OPPONENT_STARTER_WORKLOAD = 100
+_OPPONENT_RELIEVER_WORKLOAD = 40
 
 DEFAULT_OPPONENT_LINEUP = [
     "J. Smith", "A. Johnson", "M. Davis", "R. Wilson",
@@ -163,8 +169,12 @@ class GameEvent:
 class PitcherStats:
     """Track pitcher statistics during a game."""
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, carried: int = 0, workload: int = 100):
         self.name = name
+        # Pitches still in his arm from earlier games, and how many he throws
+        # in a full outing. The count below is this game's alone.
+        self.carried = carried
+        self.workload = workload
         self.pitch_count = 0
         self.outs_recorded = 0
         self.hits_allowed = 0
@@ -179,11 +189,21 @@ class PitcherStats:
         self.is_active = False
 
     @property
+    def short_rest(self) -> float:
+        """The share of a full outing he has not recovered from; 0 is rested."""
+        return self.carried / self.workload
+
+    @property
+    def spent(self) -> int:
+        """Pitches toward his limit: today's, on top of the ones left over."""
+        return self.pitch_count + self.carried
+
+    @property
     def fatigue(self) -> float:
-        """Fatigue level from 0.0 to 1.0 based on pitch count."""
-        if self.pitch_count < 30:
-            return 0.0
-        return min(1.0, (self.pitch_count - 30) / 90.0)  # 0 at 30, 1.0 at 120
+        """Fatigue level from 0.0 to 1.0, from this game's pitches (0 at 30,
+        1.0 at 120) and the ones he brought into it."""
+        today = max(0.0, (self.pitch_count - 30) / 90.0)
+        return min(1.0, today + rest.FATIGUE * self.short_rest)
 
     def get_fatigue_label(self) -> str:
         """Get a human-readable fatigue level."""
@@ -206,6 +226,10 @@ class PitcherStats:
         elif self.pitch_count >= 80:
             return 0.08
         return 0.0
+
+    def get_timing_ease(self) -> float:
+        """How much wider the batter's timing window is than off a rested arm."""
+        return 1.0 + rest.TIMING_WINDOW * self.short_rest
 
     def get_velocity_modifier(self) -> float:
         """Velocity multiplier (1.0 = no change, decreases with fatigue)."""
@@ -274,7 +298,8 @@ class PitcherStats:
     # sync if a field is added.
     _SERIAL_FIELDS = ('name', 'pitch_count', 'outs_recorded', 'hits_allowed',
                       'runs_allowed', 'earned_runs', 'strikeouts', 'walks',
-                      'home_runs_allowed', 'consecutive_hits', 'is_active')
+                      'home_runs_allowed', 'consecutive_hits', 'is_active',
+                      'carried', 'workload')
 
     def to_dict(self) -> dict:
         return {f: getattr(self, f) for f in self._SERIAL_FIELDS}
@@ -321,7 +346,16 @@ class GameDayManager:
 
     def __init__(self, player_name: str = "Player", difficulty: str = "amateur",
                  starter_name: str = "yamamoto", ballpark: str = "neutral",
-                 player_is_home: bool = True):
+                 player_is_home: bool = True,
+                 opponent_relievers: Optional[List[str]] = None,
+                 player_starter: Optional[str] = None,
+                 carried: Optional[Dict[str, int]] = None):
+        """A one-off game leaves the last three out: everyone the opponent
+        does not start is in its bullpen, the player's starter is drawn, and
+        every arm is rested. A series says who pitches for both sides and,
+        in ``carried``, how many pitches each arm still has in it
+        (`strikefactor.gameplay.rest`). No name is on both staffs.
+        """
         self.player_name = player_name
         self.opponent_name = "Opponent"
         self.difficulty = difficulty
@@ -359,19 +393,23 @@ class GameDayManager:
         self.player_scorekeeper = ScoreKeeper()  # For player's at-bats
         self.opponent_scorekeeper = ScoreKeeper()  # For opponent's at-bats
 
+        self.carried = dict(carried or {})
+
         # Opponent pitchers (player bats against these - actual game pitchers).
         # Relievers are derived from ALL_PITCHERS minus the chosen starter so
         # the pool always mirrors the currently installed roster.
         if starter_name not in ALL_PITCHERS:
             starter_name = 'yamamoto'
+        if opponent_relievers is None:
+            opponent_relievers = ALL_PITCHERS
         self.opponent_pitcher_preset = {
             'starter': starter_name,
-            'relievers': [p for p in ALL_PITCHERS if p != starter_name],
+            'relievers': [p for p in opponent_relievers if p != starter_name],
             'pitch_count_thresholds': [90, 100, 110]  # More aggressive relief thresholds
         }
         self.current_pitcher_name = self.opponent_pitcher_preset['starter']
         self.opponent_pitcher_stats: Dict[str, PitcherStats] = {}
-        self.opponent_pitcher_stats[self.current_pitcher_name] = PitcherStats(self.current_pitcher_name)
+        self.opponent_pitcher_stats[self.current_pitcher_name] = self._new_stats(self.current_pitcher_name)
         self.opponent_pitcher_stats[self.current_pitcher_name].is_active = True
         self.available_opponent_relievers = self.opponent_pitcher_preset['relievers'].copy()
 
@@ -391,9 +429,11 @@ class GameDayManager:
             'starters': starters_from_attrs or ['yesavage', 'scherzer', 'snell'],
             'relievers': relievers_from_attrs or ['hoffman', 'lauer', 'vesia', 'chapman'],
         }
-        self.current_player_pitcher_name = random.choice(self.player_pitcher_preset['starters'])
+        if player_starter not in self.player_pitcher_preset['starters']:
+            player_starter = random.choice(self.player_pitcher_preset['starters'])
+        self.current_player_pitcher_name = player_starter
         self.player_pitcher_stats: Dict[str, PitcherStats] = {}
-        self.player_pitcher_stats[self.current_player_pitcher_name] = PitcherStats(self.current_player_pitcher_name)
+        self.player_pitcher_stats[self.current_player_pitcher_name] = self._new_stats(self.current_player_pitcher_name)
         self.player_pitcher_stats[self.current_player_pitcher_name].is_active = True
         self.available_player_relievers = self.player_pitcher_preset['relievers'].copy()
         self.player_pitcher_innings_pitched = 0  # Track innings for current pitcher
@@ -404,6 +444,40 @@ class GameDayManager:
         # Opponent batter lineup (just names for logging)
         self.opponent_lineup = list(DEFAULT_OPPONENT_LINEUP)
         self.current_batter_index = 0
+
+    # --- Rest ---
+
+    def _is_reliever(self, name: str) -> bool:
+        """Anyone in neither bullpen is a starter, playing today or not."""
+        return (name in self.player_pitcher_preset['relievers']
+                or name in self.opponent_pitcher_preset['relievers'])
+
+    def _workload(self, name: str) -> int:
+        """How many pitches ``name`` throws in a full outing."""
+        if name in PITCHER_ATTRS:
+            return PITCHER_ATTRS[name]['max_pitches']
+        if name in self.opponent_pitcher_preset['relievers']:
+            return _OPPONENT_RELIEVER_WORKLOAD
+        return _OPPONENT_STARTER_WORKLOAD
+
+    def _new_stats(self, name: str) -> PitcherStats:
+        """An empty line for ``name``, with the rest he has had."""
+        return PitcherStats(name, self.carried.get(name, 0), self._workload(name))
+
+    def _rested(self, names: List[str]) -> List[str]:
+        """The ones among ``names`` with enough left to be used freely."""
+        return [n for n in names
+                if self.carried.get(n, 0) <= rest.SPENT_SHARE * self._workload(n)]
+
+    def carried_into_next_game(self) -> Dict[str, int]:
+        """Pitches still in each arm of both staffs a day after this game.
+        An arm that is not listed is rested."""
+        spent = dict(self.carried)
+        for staff in (self.player_pitcher_stats, self.opponent_pitcher_stats):
+            spent.update((name, stats.spent) for name, stats in staff.items())
+        left = {name: rest.next_day(pitches, self._is_reliever(name))
+                for name, pitches in spent.items()}
+        return {name: pitches for name, pitches in left.items() if pitches}
 
     # --- Probability adjustment methods ---
 
@@ -457,11 +531,11 @@ class GameDayManager:
 
     def _get_pitcher_fatigue_boost(self) -> float:
         """Calculate hit probability boost based on pitcher fatigue.
-        Returns 0.0 under 50 pitches, linear ramp to 0.15 at 100+ pitches."""
+        Returns 0.0 under 50 pitches, linear ramp to 0.15 at 100+ pitches,
+        and on top of it what he brought from earlier games."""
         stats = self.get_active_player_pitcher_stats()
-        if stats.pitch_count < 50:
-            return 0.0
-        return min(0.15, (stats.pitch_count - 50) / 333.0)
+        today = max(0.0, min(0.15, (stats.pitch_count - 50) / 333.0))
+        return today + rest.HIT_BOOST * stats.short_rest
 
     def _get_momentum_boost(self) -> float:
         """Calculate momentum boost from consecutive hits (2% per hit, max 8%)."""
@@ -539,11 +613,11 @@ class GameDayManager:
             return random.random() < 0.4
 
         if is_starter:
-            if stats.pitch_count >= 110:
+            if stats.spent >= 110:
                 return random.random() < 0.95
-            if stats.pitch_count >= 100:
+            if stats.spent >= 100:
                 return random.random() < 0.8
-            if stats.pitch_count >= 90:
+            if stats.spent >= 90:
                 return random.random() < 0.6
         else:
             innings_pitched = stats.get_innings_pitched()
@@ -553,9 +627,9 @@ class GameDayManager:
                 return random.random() < 0.6
             if innings_pitched >= 1.0:
                 return random.random() < 0.3
-            if stats.pitch_count >= 40:
+            if stats.spent >= 40:
                 return random.random() < 0.8
-            if stats.pitch_count >= 30:
+            if stats.spent >= 30:
                 return random.random() < 0.5
 
         return False
@@ -569,8 +643,10 @@ class GameDayManager:
         old_pitcher = self.current_pitcher_name
         self.opponent_pitcher_stats[old_pitcher].is_active = False
 
-        # Choose a random reliever
-        new_pitcher = random.choice(self.available_opponent_relievers)
+        # Choose a random reliever, from the rested ones while there are any
+        new_pitcher = random.choice(
+            self._rested(self.available_opponent_relievers)
+            or self.available_opponent_relievers)
         self.available_opponent_relievers.remove(new_pitcher)
 
         # Log mound visit event with both old and new pitcher names
@@ -584,7 +660,7 @@ class GameDayManager:
 
         # Initialize stats for new pitcher
         self.current_pitcher_name = new_pitcher
-        self.opponent_pitcher_stats[new_pitcher] = PitcherStats(new_pitcher)
+        self.opponent_pitcher_stats[new_pitcher] = self._new_stats(new_pitcher)
         self.opponent_pitcher_stats[new_pitcher].is_active = True
 
         return new_pitcher
@@ -604,7 +680,7 @@ class GameDayManager:
         is_starter = role == 'STARTER'
         is_mopup = role == 'MOPUP'
 
-        pc = stats.pitch_count
+        pc = stats.spent
         ip = stats.get_innings_pitched()
         max_pitches = attrs.get('max_pitches', 30)
         # Starters don't have a hard IP cap; relievers do.
@@ -729,8 +805,15 @@ class GameDayManager:
         return random.random() < pull_prob
 
     def _pick_player_reliever(self) -> Optional[str]:
-        """Pick a reliever by role + leverage, mirroring how a real bullpen
-        is sequenced. Priorities in order:
+        """The arm for this spot, or None when there is no eligible one
+        (caller leaves the current pitcher in). A reliever worn out by the
+        games before is passed over for as long as anyone else fits."""
+        pool = self.available_player_relievers
+        return self._pick_by_role(self._rested(pool)) or self._pick_by_role(pool)
+
+    def _pick_by_role(self, pool: List[str]) -> Optional[str]:
+        """Pick from ``pool`` by role + leverage, mirroring how a real bullpen
+        is sequenced, and the freshest of a role first. Priorities in order:
           - Blowout (down 5+) → MOPUP, then LONG (eat innings cheaply).
           - 9th+ save spot (lead 1-3) → CLOSER.
           - 9th+ tied / 1-run game → CLOSER (high-leverage tied game).
@@ -738,10 +821,7 @@ class GameDayManager:
           - Default mid-game → MIDDLE > LONG > SETUP.
           - Last-resort fallback if everything else is gone → MOPUP, then
             CLOSER (only in 8th+, never first-half mop-up duty).
-        Returns None when no eligible replacement exists (caller leaves
-        the current pitcher in).
         """
-        pool = self.available_player_relievers
         if not pool:
             return None
 
@@ -749,10 +829,8 @@ class GameDayManager:
             return get_pitcher_attrs(name).get('role', 'MIDDLE')
 
         def first_with_role(target: str) -> Optional[str]:
-            for p in pool:
-                if role_of(p) == target:
-                    return p
-            return None
+            return min((p for p in pool if role_of(p) == target), default=None,
+                       key=lambda p: self.carried.get(p, 0) / self._workload(p))
 
         lead = self.player_score - self.opponent_score  # >0 means we lead
         inning = self.current_inning
@@ -820,7 +898,7 @@ class GameDayManager:
 
         # Initialize stats for new pitcher
         self.current_player_pitcher_name = new_pitcher
-        self.player_pitcher_stats[new_pitcher] = PitcherStats(new_pitcher)
+        self.player_pitcher_stats[new_pitcher] = self._new_stats(new_pitcher)
         self.player_pitcher_stats[new_pitcher].is_active = True
 
         return new_pitcher
@@ -1337,6 +1415,7 @@ class GameDayManager:
             'difficulty': self.difficulty,
             'ballpark': self.ballpark,
             'player_is_home': self.player_is_home,
+            'carried': dict(self.carried),
             # Core game state
             'current_inning': self.current_inning,
             'is_top_inning': self.is_top_inning,
@@ -1391,6 +1470,7 @@ class GameDayManager:
             # A game saved before there was a choice was played in this one.
             ballpark=d.get('ballpark', 'neutral'),
             player_is_home=d.get('player_is_home', True),
+            carried=d.get('carried'),
         )
 
         mgr.session_uuid = d.get('session_uuid', mgr.session_uuid)
@@ -1436,10 +1516,10 @@ class GameDayManager:
         # get_active_*_pitcher_stats() can't KeyError on a partial/legacy payload.
         if mgr.current_pitcher_name not in mgr.opponent_pitcher_stats:
             mgr.opponent_pitcher_stats[mgr.current_pitcher_name] = \
-                PitcherStats(mgr.current_pitcher_name)
+                mgr._new_stats(mgr.current_pitcher_name)
         if mgr.current_player_pitcher_name not in mgr.player_pitcher_stats:
             mgr.player_pitcher_stats[mgr.current_player_pitcher_name] = \
-                PitcherStats(mgr.current_player_pitcher_name)
+                mgr._new_stats(mgr.current_player_pitcher_name)
 
         # Lineup + log
         if d.get('opponent_lineup'):

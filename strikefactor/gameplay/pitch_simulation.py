@@ -115,6 +115,8 @@ class PitchSimulation:
 
         # Apply fatigue modifiers (GameDay mode)
         vel_mult, move_mult, mistake_chance = self.game.current_pitcher.get_fatigue_modifiers()
+        self.game.hit_outcome_manager.timing_ease = (
+            self.game.current_pitcher.get_timing_ease())
         effective_speed = speed_mph * vel_mult
         effective_pfx_x = pfx_x * move_mult
         effective_pfx_z = pfx_z * move_mult
