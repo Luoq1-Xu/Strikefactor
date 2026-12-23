@@ -1,14 +1,16 @@
-"""How much rest is worth over a best-of-five, for `strikefactor.gameplay.rest`.
+"""Whole best-of-fives, for `gameplay.rest` and the clubs in `gameplay.clubs`.
 
-    python -m tools.series_odds
-    python -m tools.series_odds --hits 1.3 --carry
+    python -m tools.series_odds                     # every club
+    python -m tools.series_odds --plans             # ways of using the starters
+    python -m tools.series_odds --carry             # single games by tiredness
 
-Plays whole series through the real `GameDayManager`, both staffs carrying
-what they threw from game to game, once for each way of choosing the player's
-starters. The half the player bats in is a stand-in: an inning scores with
-some chance and then averages two runs, to the `--runs` a game asked for. So
-the numbers compare *plans*. They do not see that a tired opponent is easier
-to hit, and they are not a prediction for anyone's own series.
+Plays the real `Series`: the club's rotation, bullpen and bats, its park and
+the player's, both staffs carrying what they threw. The half the player bats
+in is a stand-in: an inning scores with some chance and then averages two
+runs, to the `--runs` a game asked for, and off a tired pitcher the chance
+grows by the share of an outing he still carries. That is about what the wider
+timing window is worth in runs. So the numbers compare clubs and plans; how
+often anyone really wins turns on their own runs, which `--runs` stands for.
 """
 
 import argparse
@@ -18,6 +20,7 @@ import random
 
 from strikefactor.gameplay import clubs, rest
 from strikefactor.gameplay import gameday_manager as gdm
+from strikefactor.gameplay.series import Series
 
 ACES = ("kershaw", "scherzer", "glasnow", "snell", "yesavage")
 K, S, G, N, Y = ACES
@@ -29,17 +32,15 @@ PLANS = {
     "two aces in turn": (K, S, K, S, K),
     "one ace every day": (K,) * 5,
 }
-HOME_GAMES = (1, 2, 5)
 
 
-def play(club, game, starter, carried, runs):
-    """One finished game of a series, as its manager."""
-    home = game in HOME_GAMES
-    gm = gdm.GameDayManager(
-        starter_name=club.starter(game), opponent_relievers=club.bullpen,
-        ballpark="neutral" if home else club.ballpark, player_is_home=home,
-        player_starter=starter, carried=carried)
-    chance = runs / 9 / 2
+def new_series(args, club=None):
+    return Series("", club or args.club, args.home, args.difficulty, "")
+
+
+def play(series, starter, runs):
+    """Play the next game of ``series`` to its end. Returns its manager."""
+    gm = series.new_game(starter)
     while not gm.game_over:
         if gm.opponent_batting:
             while gm.current_outs < 3 and not gm.check_walkoff():
@@ -54,7 +55,8 @@ def play(club, game, starter, carried, runs):
                 gm.substitute_player_relief_pitcher()
             continue
         scored = 0
-        if random.random() < chance:
+        tired = gm.get_active_pitcher_stats().short_rest
+        if random.random() < runs / 9 / 2 * (1 + tired):
             scored = 1
             while random.random() < 0.5:
                 scored += 1
@@ -86,29 +88,25 @@ def _setup(args, seed):
 
 
 def _series(job):
-    plan, n, seed, args = job
+    club, plan, n, seed, args = job
     _setup(args, seed)
     tally = collections.Counter()
     for _ in range(n):
-        carried, won, lost, game = {}, 0, 0, 0
-        while max(won, lost) < 3:
-            game += 1
+        series = new_series(args, club)
+        while not series.over:
+            game = series.game_number
             starter = PLANS[plan][game - 1]
-            gm = play(clubs.CLUBS[args.club], game, starter, carried, args.runs)
+            gm = play(series, starter, args.runs)
             tally[f"games{game}"] += 1
             tally[f"allowed{game}"] += gm.opponent_score
             theirs = gm.opponent_pitcher_stats[gm.opponent_pitcher_preset["starter"]]
             tally[f"theirs{game}"] += theirs.carried
             mine = gm.player_pitcher_stats[starter]
             tally[f"outs{game}"] += mine.outs_recorded
-            tally["tired relievers"] += sum(
-                s.short_rest > 0.5 for name, s in gm.player_pitcher_stats.items()
-                if name != starter)
-            carried = gm.carried_into_next_game()
-            won += gm.player_score > gm.opponent_score
-            lost += gm.player_score < gm.opponent_score
-        tally["won"] += won == 3
-    return plan, n, tally
+            series.finish_game(gm)
+        tally["won"] += series.won
+        tally["games"] += len(series.games)
+    return (club, plan), n, tally
 
 
 def _single(job):
@@ -116,7 +114,9 @@ def _single(job):
     _setup(args, seed)
     tally = collections.Counter()
     for _ in range(n):
-        gm = play(clubs.CLUBS[args.club], 1, starter, {starter: left}, args.runs)
+        series = new_series(args)
+        series.carried = {starter: left}
+        gm = play(series, starter, args.runs)
         tally["won"] += gm.player_score > gm.opponent_score
         tally["allowed"] += gm.opponent_score
         tally["outs"] += gm.player_pitcher_stats[starter].outs_recorded
@@ -128,12 +128,17 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=4000, help="series, or games, per row")
     ap.add_argument("--runs", type=float, default=5.0, help="the player's, a game")
     ap.add_argument("--hits", type=float, default=1.0,
-                    help="times as many hits off the player's staff")
+                    help="times as many hits off the player's staff again")
+    ap.add_argument("--home", default="neutral", help="the player's ballpark")
+    ap.add_argument("--difficulty", default="amateur")
     ap.add_argument("--hit-boost", type=float, default=None,
                     help="try this `rest.HIT_BOOST`")
     ap.add_argument("--club", choices=clubs.CLUBS, default="nightcaps")
-    ap.add_argument("--carry", action="store_true",
-                    help="single games instead: each starter by what he carries")
+    what = ap.add_mutually_exclusive_group()
+    what.add_argument("--plans", action="store_true",
+                      help="one club, each way of using the starters")
+    what.add_argument("--carry", action="store_true",
+                      help="one club, single games: each starter by what he carries")
     ap.add_argument("--jobs", type=int,
                     default=max(1, multiprocessing.cpu_count() - 3))
     args = ap.parse_args(argv)
@@ -155,19 +160,22 @@ def main(argv=None):
                               f"{t['outs'] / 3 / args.n:.1f})")
                     for t in (totals[starter, c] for c in carries)))
             return
-        jobs = [(p, n, seed, args) for p in PLANS for seed in range(parts)]
-        for plan, _, tally in pool.imap_unordered(_series, jobs):
-            totals[plan].update(tally)
-    print("series won, then runs allowed in each game\n")
-    for plan in PLANS:
-        t = totals[plan]
+        rows = ([(args.club, plan) for plan in PLANS] if args.plans
+                else [(club, "ace back for game 5") for club in clubs.CLUBS])
+        jobs = [(*row, n, seed, args) for row in rows for seed in range(parts)]
+        for row, _, tally in pool.imap_unordered(_series, jobs):
+            totals[row].update(tally)
+    print("series won, games in it, runs allowed in each, "
+          "and what their starter carried into it\n")
+    for row in rows:
+        t = totals[row]
         allowed = " ".join(
             f"{t[f'allowed{g}'] / max(1, t[f'games{g}']):.1f}" for g in range(1, 6))
         theirs = " ".join(
             f"{t[f'theirs{g}'] / max(1, t[f'games{g}']):.0f}" for g in range(1, 6))
-        print("%-26s %.3f   %s   their starter carries %s   worn-out relievers %.2f a series"
-              % (plan, t["won"] / args.n, allowed, theirs,
-                 t["tired relievers"] / args.n))
+        print("%-26s %.3f  %.1f   %s   %s"
+              % (row[1] if args.plans else row[0], t["won"] / args.n,
+                 t["games"] / args.n, allowed, theirs))
 
 
 if __name__ == "__main__":

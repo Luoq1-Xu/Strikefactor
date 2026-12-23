@@ -227,6 +227,30 @@ def test_a_home_game_still_opens_on_the_opponent_s_half(monkeypatch):
     assert game.screen.buttons()[0].label.startswith("NEXT INNING")
 
 
+@BOTH
+def test_a_half_the_opponent_has_played_is_not_played_again(home, monkeypatch):
+    """The save was from before it, so leaving after a bad one and resuming
+    gave the opponent another go."""
+    random.seed(5)
+    gm = _manager(home)
+    game = _Game(gm, monkeypatch)
+    game.screen.enter()
+    while len(gm.opponent_inning_scores) < 3:
+        action = game.screen.buttons()[0].action
+        getattr(game.screen, game.screen._BUTTON_ACTIONS[action])()
+    assert game.screen.phase == game.autosaved == "SIMULATING"
+
+    again = GameDayManager.from_dict(json.loads(json.dumps(gm.to_dict())))
+    resumed = _Game(again, monkeypatch)
+    resumed._resuming_gameday_phase = game.autosaved
+    resumed.screen.simulation_complete = True       # of the game before
+    resumed.screen.enter()
+    assert again.opponent_inning_scores == gm.opponent_inning_scores
+    assert not resumed.screen.simulation_complete
+    resumed.screen._start_player_batting()
+    assert len(again.opponent_inning_scores) == 3
+
+
 # ---- Whose line it goes on -------------------------------------------------
 
 @BOTH

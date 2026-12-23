@@ -20,7 +20,7 @@ CLUB = clubs.NIGHTCAPS
 
 def _game(number=1, starter="kershaw", carried=None):
     return GameDayManager(starter_name=CLUB.starter(number),
-                          opponent_relievers=CLUB.bullpen,
+                          club=CLUB.key,
                           player_starter=starter, carried=carried)
 
 

@@ -45,6 +45,7 @@ def store(tmp_path, monkeypatch):
     payloads = {
         'gameday_history.json': {'version': 3, 'games': [{'id': 1}, {'id': 2}]},
         'gameday_sessions.json': {'version': 1, 'sessions': []},
+        'gameday_series.json': {'version': 1, 'series': [{'id': 's1'}]},
         'batting_stats.json': {'version': 4, 'buckets': {'arcade|amateur': {'x': 1}}},
         'scenario_record.json': {'version': 1, 'buckets': {'amateur': {'played': 3}}},
     }

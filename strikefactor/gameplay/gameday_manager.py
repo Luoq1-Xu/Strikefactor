@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Tuple
 # keep working.
 from strikefactor import outcomes, paths
 from strikefactor.config import ALL_PITCHERS, get_path
-from strikefactor.gameplay import park, rest
+from strikefactor.gameplay import clubs, park, rest
 from strikefactor.helpers import ScoreKeeper
 from strikefactor.utils.io import atomic_write_json
 
@@ -347,17 +347,21 @@ class GameDayManager:
     def __init__(self, player_name: str = "Player", difficulty: str = "amateur",
                  starter_name: str = "yamamoto", ballpark: str = "neutral",
                  player_is_home: bool = True,
-                 opponent_relievers: Optional[List[str]] = None,
+                 club: Optional[str] = None,
                  player_starter: Optional[str] = None,
                  carried: Optional[Dict[str, int]] = None):
         """A one-off game leaves the last three out: everyone the opponent
         does not start is in its bullpen, the player's starter is drawn, and
-        every arm is rested. A series says who pitches for both sides and,
-        in ``carried``, how many pitches each arm still has in it
+        every arm is rested. A series names the ``club`` it is against
+        (`strikefactor.gameplay.clubs`), who starts for the player and, in
+        ``carried``, how many pitches each arm on either side still has in it
         (`strikefactor.gameplay.rest`). No name is on both staffs.
         """
         self.player_name = player_name
-        self.opponent_name = "Opponent"
+        self.club = clubs.CLUBS.get(club)
+        self.opponent_name = self.club.nickname if self.club else "Opponent"
+        # Which game of which series this is, `{'id', 'game'}`, or None.
+        self.series_game = None
         self.difficulty = difficulty
         # Where it is played, for all nine innings (`park.PARKS`).
         self.ballpark = ballpark
@@ -400,11 +404,10 @@ class GameDayManager:
         # the pool always mirrors the currently installed roster.
         if starter_name not in ALL_PITCHERS:
             starter_name = 'yamamoto'
-        if opponent_relievers is None:
-            opponent_relievers = ALL_PITCHERS
+        bullpen = self.club.bullpen if self.club else ALL_PITCHERS
         self.opponent_pitcher_preset = {
             'starter': starter_name,
-            'relievers': [p for p in opponent_relievers if p != starter_name],
+            'relievers': [p for p in bullpen if p != starter_name],
             'pitch_count_thresholds': [90, 100, 110]  # More aggressive relief thresholds
         }
         self.current_pitcher_name = self.opponent_pitcher_preset['starter']
@@ -514,9 +517,9 @@ class GameDayManager:
         probs[_WALK] *= attrs.get('bb_mult', 1.0)
         probs[_STRIKEOUT] *= attrs.get('k_mult', 1.0)
 
-        # Apply difficulty modifiers
+        # Apply difficulty modifiers, and how well this club hits
         for key in _HIT_RESULTS:
-            probs[key] *= mods['hit_mult']
+            probs[key] *= mods['hit_mult'] * (self.club.hits if self.club else 1.0)
         probs[_WALK] *= mods['walk_mult']
         probs[_STRIKEOUT] *= mods['k_mult']
 
@@ -550,6 +553,11 @@ class GameDayManager:
         return 0.0
 
     # --- Core game methods ---
+
+    @property
+    def opponent_abbrev(self) -> str:
+        """Two or three letters for a scoreboard."""
+        return self.club.abbrev if self.club else "OPP"
 
     @property
     def opponent_batting(self) -> bool:
@@ -1217,6 +1225,8 @@ class GameDayManager:
             'difficulty': self.difficulty,
             'ballpark': self.ballpark,
             'player_is_home': self.player_is_home,
+            'club': self.club.key if self.club else None,
+            'series_game': self.series_game,
             'player_inning_scores': self.player_inning_scores,
             'opponent_inning_scores': self.opponent_inning_scores,
             'opponent_starter': self.opponent_pitcher_preset['starter'],
@@ -1415,6 +1425,8 @@ class GameDayManager:
             'difficulty': self.difficulty,
             'ballpark': self.ballpark,
             'player_is_home': self.player_is_home,
+            'club': self.club.key if self.club else None,
+            'series_game': self.series_game,
             'carried': dict(self.carried),
             # Core game state
             'current_inning': self.current_inning,
@@ -1470,8 +1482,10 @@ class GameDayManager:
             # A game saved before there was a choice was played in this one.
             ballpark=d.get('ballpark', 'neutral'),
             player_is_home=d.get('player_is_home', True),
+            club=d.get('club'),
             carried=d.get('carried'),
         )
+        mgr.series_game = d.get('series_game')
 
         mgr.session_uuid = d.get('session_uuid', mgr.session_uuid)
         mgr.opponent_name = d.get('opponent_name', mgr.opponent_name)

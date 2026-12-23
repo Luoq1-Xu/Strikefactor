@@ -25,6 +25,7 @@ def _resume_stub():
         _begin_session=lambda mode, ballpark=None: None,
         _db_resume_game=lambda game_id: None,
     )
+    game._resume_gameday = Game._resume_gameday.__get__(game)
     return game, transitions
 
 
@@ -36,7 +37,7 @@ def test_gameday_autosave_and_resume_keep_both_challenge_balances(
                         lambda: SimpleNamespace(current_game_id='game-1'))
 
     manager = GameDayManager(starter_name='sale')
-    original = SimpleNamespace(in_gameday_mode=True, gameday_manager=manager,
+    original = SimpleNamespace(in_gameday_mode=True, gameday_manager=manager, series=None,
                                challenge_manager=ChallengeManager())
     original.challenge_manager.consume('home', successful=False)
     original.challenge_manager.consume('home', successful=False)
@@ -65,7 +66,7 @@ def test_challenge_spent_mid_half_is_saved_without_moving_the_resume_boundary(
                         lambda: SimpleNamespace(current_game_id='game-2'))
 
     manager = GameDayManager(starter_name='sale')
-    game = SimpleNamespace(in_gameday_mode=True, gameday_manager=manager,
+    game = SimpleNamespace(in_gameday_mode=True, gameday_manager=manager, series=None,
                            challenge_manager=ChallengeManager())
     Game.autosave_gameday_session(game, 'SHOW_SCORE')
     boundary_state = gameday_sessions.get_session(manager.session_uuid)['state']
@@ -131,7 +132,7 @@ def test_resuming_plays_the_games_difficulty_without_saving_it(monkeypatch, tmp_
                         lambda: SimpleNamespace(current_game_id='game-1'))
     manager = GameDayManager(difficulty='rookie', starter_name='sale')
     Game.autosave_gameday_session(
-        SimpleNamespace(in_gameday_mode=True, gameday_manager=manager,
+        SimpleNamespace(in_gameday_mode=True, gameday_manager=manager, series=None,
                         challenge_manager=ChallengeManager()), 'SHOW_SCORE')
 
     settings = SettingsManager()

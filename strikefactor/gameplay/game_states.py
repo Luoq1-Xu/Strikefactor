@@ -1462,6 +1462,8 @@ class GameDayTransitionState(GameState):
 
         # Determine what phase we're in
         gameday_mgr = self.game.gameday_manager
+        # The at-bats of the last half simulated here may be another game's.
+        self.simulation_complete = False
 
         # One-shot resume hint: restore the saved phase verbatim and skip
         # re-derivation so an already-simulated opponent half (whose events are
@@ -1541,6 +1543,7 @@ class GameDayTransitionState(GameState):
 
         gm.save_game_result(game_id=game_id, session_id=session_id)
 
+        self.game.finish_series_game()
         # Game is now in history — drop any resumable session for it so it can't
         # be resumed after completion (backstops the FINAL branch in enter()).
         self.game.clear_gameday_session(gm.session_uuid)
@@ -1685,6 +1688,10 @@ class GameDayTransitionState(GameState):
         if self.game.gameday_manager.opponent_batting:
             self.phase = "SIMULATING"
             self._simulate_opponent_half_inning()
+            # Saved with the half played. The last save was from before it,
+            # so leaving now and resuming used to play it over.
+            if self.phase != "FINAL":
+                self.game.autosave_gameday_session(self.phase)
         else:
             self._start_player_batting()
 
@@ -2027,9 +2034,9 @@ class GameDayTransitionState(GameState):
         if gm.is_walkoff:
             return (f"WALK-OFF · {innings} INN · GAMEDAY",
                     "WALK-OFF!" if winner == gm.player_name else "WALKED OFF.")
-        if winner == "Player":
+        if winner == gm.player_name:
             return f"WIN · {innings} INN · GAMEDAY", "YOU TOOK IT."
-        if winner == "Opponent":
+        if winner == gm.opponent_name:
             return f"LOSS · {innings} INN · GAMEDAY", "TOUGH ONE."
         return f"DRAW · {innings} INN · GAMEDAY", "STALEMATE."
 

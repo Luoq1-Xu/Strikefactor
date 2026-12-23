@@ -443,6 +443,9 @@ class Game:
         # GameDayTransitionState.enter() to restore the saved phase without
         # re-simulating an already-played opponent half.
         self._resuming_gameday_phase = None
+        # The series the GameDay game being played belongs to, None for a
+        # one-off. Its games are saved in it (`data.series_store`).
+        self.series = None
 
         # ABS challenge system
         self.challenge_manager = ChallengeManager()
@@ -870,21 +873,55 @@ class Game:
         self.state_manager.change_state('gameday')
 
     def start_gameday_with_starter(self, starter_name: str):
-        """Build the GameDayManager with the chosen starter and begin play."""
+        """Start a one-off game against the chosen starter."""
         from strikefactor.gameplay.gameday_manager import GameDayManager
 
-        difficulty = self.settings_manager.get_difficulty().value
-        self.gameday_manager = GameDayManager(
+        self._start_gameday(GameDayManager(
             player_name="Player",
-            difficulty=difficulty,
+            difficulty=self.settings_manager.get_difficulty().value,
             starter_name=starter_name,
             ballpark=self.settings_manager.get_ballpark(),
             player_is_home=self.settings_manager.get_gameday_side() == "home",
-        )
+        ))
+
+    def play_series_game(self, player_starter: str = None):
+        """Go on with the series: back into its game in progress, or into the
+        next one with ``player_starter`` on the mound for the player."""
+        from strikefactor.data import series_store
+
+        series = series_store.latest()
+        if series is None or series.over:
+            return
+        if series.current is not None:
+            self._resume_gameday(series.current, series)
+            return
+        # Every game of a series is played at the difficulty it began at.
+        self.settings_manager.set_session_difficulty(series.difficulty)
+        self._start_gameday(series.new_game(player_starter), series)
+
+    def finish_series_game(self):
+        """Count the game just finished on its series, if it is part of one."""
+        if self.series is None:
+            return
+        self.series.finish_game(self.gameday_manager)
+        self._save_series()
+
+    def _save_series(self):
+        """Best-effort, like every save during play."""
+        from strikefactor.data import series_store
+        try:
+            series_store.save(self.series)
+        except Exception as e:
+            print(f"[gameday] saving the series failed: {e}")
+
+    def _start_gameday(self, manager, series=None):
+        """Begin play in a newly built game."""
+        self.gameday_manager = manager
+        self.series = series
         self.in_gameday_mode = True
 
-        # Install the chosen pitcher as current and attach fatigue tracking.
-        self.pitcher_manager.set_current_pitcher(starter_name)
+        # Install the opposing starter as current and attach fatigue tracking.
+        self.pitcher_manager.set_current_pitcher(manager.current_pitcher_name)
         self.current_pitcher = self.pitcher_manager.get_current_pitcher()
         self.current_pitcher.set_fatigue_stats(
             self.gameday_manager.get_active_pitcher_stats()
@@ -909,21 +946,26 @@ class Game:
         self.state_manager.change_state('gameday_transition')
 
     def resume_gameday_session(self, session_id: str):
-        """Rebuild and resume a previously-saved in-progress GameDay game.
-
-        Resumes at the half-inning boundary the session was saved at: the
-        GameDayManager is reconstructed from its snapshot and the player is
-        dropped back into the transition screen, which recomputes the phase.
-        """
+        """Resume a one-off game from the list of saved ones."""
         from strikefactor.data import gameday_sessions
-        from strikefactor.gameplay.gameday_manager import GameDayManager
 
         record = gameday_sessions.get_session(session_id)
         if not record or not record.get('state'):
             print(f"[gameday] resume failed: session {session_id} not found")
             return
+        self._resume_gameday(record)
+
+    def _resume_gameday(self, record, series=None):
+        """Rebuild and resume a game saved by `autosave_gameday_session`.
+
+        Resumes at the half-inning boundary the session was saved at: the
+        GameDayManager is reconstructed from its snapshot and the player is
+        dropped back into the transition screen, which recomputes the phase.
+        """
+        from strikefactor.gameplay.gameday_manager import GameDayManager
 
         self.gameday_manager = GameDayManager.from_dict(record['state'])
+        self.series = series
         self.in_gameday_mode = True
 
         # Play at the resumed game's difficulty so the batter-profile bucket
@@ -976,13 +1018,23 @@ class Game:
                 self.gameday_manager, phase,
                 db_game_id=PitchDatabaseService.get_instance().current_game_id,
                 challenges_remaining=self.challenge_manager.remaining_by_side())
-            gameday_sessions.upsert_session(record)
+            if self.series is not None:
+                self.series.current = record
+                self._save_series()
+            else:
+                gameday_sessions.upsert_session(record)
         except Exception as e:
             print(f"[gameday] autosave_gameday_session failed: {e}")
 
     def _persist_gameday_challenges(self):
         """Save challenge usage even when the current half is not resumable."""
         if not (self.in_gameday_mode and self.gameday_manager is not None):
+            return
+        if self.series is not None:
+            if self.series.current is not None:
+                self.series.current['challenges_remaining'] = (
+                    self.challenge_manager.remaining_by_side())
+                self._save_series()
             return
         try:
             from strikefactor.data import gameday_sessions
@@ -1080,6 +1132,7 @@ class Game:
         self.inning_ended = False
         self.in_gameday_mode = False
         self.gameday_manager = None
+        self.series = None
         self.pending_challenge = None
         # After the save above, which files the profile under the session's
         # difficulty. A resumed GameDay game played at its own.

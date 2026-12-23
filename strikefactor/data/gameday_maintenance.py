@@ -1,9 +1,10 @@
 """Utilities for archiving, resetting, and restoring GameDay persistence.
 
-GameDay progress lives in three places: ``gameday_history.json`` (completed
+GameDay progress lives in four places: ``gameday_history.json`` (completed
 games / career record), ``gameday_sessions.json`` (resumable in-progress
-games), and the ``game_mode = 'gameday'`` rows of ``strikefactor.db`` (the
-per-pitch log the offline analysis reads). This module snapshots all three into
+games), ``gameday_series.json`` (every series, with its own game in progress),
+and the ``game_mode = 'gameday'`` rows of ``strikefactor.db`` (the per-pitch
+log the offline analysis reads). This module snapshots all four into
 a timestamped directory under ``gameday_archives/`` before clearing them, and
 can put a snapshot back.
 
@@ -30,7 +31,7 @@ import sqlite3
 from datetime import datetime
 
 from strikefactor import paths
-from strikefactor.data import gameday_sessions
+from strikefactor.data import gameday_sessions, series_store
 from strikefactor.gameplay.gameday_manager import GameDayManager
 from strikefactor.utils.io import atomic_write_json
 
@@ -47,6 +48,7 @@ DB_SLICE_NAME = 'gameday_pitches.sqlite3'
 _ARCHIVED_FILES = {
     'gameday_history.json': GameDayManager.HISTORY_FILE,
     'gameday_sessions.json': gameday_sessions.SESSIONS_FILE,
+    'gameday_series.json': series_store._path(),
 }
 
 
@@ -299,8 +301,10 @@ def reset_gameday_data(keep_game_ids=()) -> dict:
     atomic_write_json(GameDayManager.HISTORY_FILE, history)
 
     # Sessions are always cleared: a resumable session pointing at a purged
-    # game would rebuild into a game whose pitches no longer exist.
+    # game would rebuild into a game whose pitches no longer exist. A series
+    # carries one of those too.
     atomic_write_json(gameday_sessions.SESSIONS_FILE, gameday_sessions._empty())
+    series_store._write([])
 
     return purge_gameday_db_rows(keep) if os.path.exists(DB_PATH) else {}
 
