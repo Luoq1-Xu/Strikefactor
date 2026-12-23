@@ -17,6 +17,7 @@ def _game(menu_state='sandbox_menu'):
     game = SimpleNamespace(
         game_mode=None, menu_state=menu_state, in_gameday_mode=False,
         current_gamemode=0, inning_ended=False, gameday_manager=None,
+        scenario=None,
         settings_manager=SimpleNamespace(
             get_difficulty=lambda: SimpleNamespace(value='amateur'),
             set_session_difficulty=lambda value: calls.append(('session_difficulty', value))),

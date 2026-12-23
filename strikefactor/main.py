@@ -2,6 +2,7 @@
 import os
 import pickle
 import sys
+from typing import NamedTuple
 
 import pygame
 
@@ -11,6 +12,7 @@ from strikefactor.ai.AI_2 import ERAI, build_state
 from strikefactor.ai.batter_profile import BatterProfile
 from strikefactor.ai.pitch_priors import validate_usage_priors
 from strikefactor.config import get_path
+from strikefactor.data import scenario_record
 from strikefactor.engine.sound_manager import SoundManager
 from strikefactor.gameplay.batter import Batter
 from strikefactor.gameplay.challenge_manager import ChallengeManager
@@ -18,7 +20,7 @@ from strikefactor.gameplay.field_renderer import FieldRenderer
 from strikefactor.gameplay.game_state_manager import GameStateManager
 from strikefactor.gameplay.hit_outcome_manager import HitOutcomeManager
 from strikefactor.gameplay.prewarm import prewarm_gameplay
-from strikefactor.gameplay.random_scenario import RandomScenarioGenerator
+from strikefactor.gameplay.random_scenario import Scenario, random_scenario
 from strikefactor.gameplay.review_store import ReviewStore
 from strikefactor.helpers import ScoreKeeper
 from strikefactor.pitchers.Degrom import Degrom
@@ -293,6 +295,14 @@ class GameStats:
         self.pitch_chosen = None
         self.pitch_history = []
 
+class ScenarioResult(NamedTuple):
+    """How a random scenario ended, for its summary."""
+
+    scenario: Scenario
+    won: bool
+    record: scenario_record.Record      # the player's, this one included
+
+
 class Game:
     """Main game class - refactored for better OOP design."""
     
@@ -421,6 +431,10 @@ class Game:
         # 'visualise' while the T view is open.
         self.game_mode = None
 
+        # The random scenario being played, None in every other session. Set
+        # by `enter_random_scenario`, closed by `settle_scenario`.
+        self.scenario = None
+
         # GameDay mode management
         self.gameday_manager = None
         self.in_gameday_mode = False
@@ -474,9 +488,6 @@ class Game:
         self.field_renderer.show_bases = (
             self.settings_manager.get_hud_mode() == "legacy"
         )
-
-        # Random scenario generator
-        self.random_scenario_generator = RandomScenarioGenerator()
 
         # Legacy compatibility and initial state variables (needed before state manager)
         self.ball = [0, 0, 4600]
@@ -665,27 +676,33 @@ class Game:
         self.state_manager.handle_menu_state_change(gamemode_name)
 
     def enter_random_scenario(self):
-        """Enter a random scenario game mode."""
-        scenario = self.random_scenario_generator.generate_random_scenario()
+        """Start a random scenario: from the Arcade menu, or straight from
+        the summary of the last one."""
+        if self.game_mode is not None:
+            self._teardown_active_session()
+        scenario = random_scenario()
 
         # Set the pitcher
-        pitcher_name = scenario['pitcher']
+        pitcher_name = scenario.pitcher
         self.pitcher_manager.set_current_pitcher(pitcher_name)
 
         # Set up the game state with the scenario
         self.game_stats.reset_game_stats()
         self._reset_review()
         self._begin_session("arcade")
+        self.scenario = scenario
         self.challenge_manager.set_unlimited(False)
         self.challenge_manager.reset_all()
-        self.game_stats.currentballs = scenario['balls']
-        self.game_stats.currentstrikes = scenario['strikes']
-        self.game_stats.currentouts = scenario['outs']
+        self.pitch_trajectories = []
+        self.last_pitch_information = []
+        self.game_stats.currentballs = scenario.balls
+        self.game_stats.currentstrikes = scenario.strikes
+        self.game_stats.currentouts = scenario.outs
         
         # Set up runners on base
         self.scoreKeeper.reset()
         from strikefactor.helpers import Runner
-        for base in scenario['runners']:
+        for base in scenario.runners:
             runner = Runner(base)  # Create a runner starting at this base
             runner.base = base     # Make sure they're on the correct base
             self.scoreKeeper.runners.append(runner)
@@ -707,6 +724,35 @@ class Game:
         # Transition to gameplay state
         self.state_manager.change_state('gameplay')
 
+    def scenario_won(self):
+        """Whether the scenario's winning run is in.
+
+        Read off the scorekeeper every time rather than remembered, so an ABS
+        review that takes a run back takes the win back with it.
+        """
+        return (self.scenario is not None
+                and self.scoreKeeper.get_score() >= self.scenario.runs_needed)
+
+    def settle_scenario(self):
+        """Close the scenario and put it on the player's record, once.
+
+        Returns a `ScenarioResult`, or None with no scenario open. Called when
+        its summary opens, and for a scenario walked out on: that one is a
+        loss, or leaving with two strikes would keep a streak alive. One left
+        before its first pitch counts for nothing and returns None too.
+        """
+        scenario, won = self.scenario, self.scenario_won()
+        self.scenario = None
+        if scenario is None or not self.game_stats.first_pitch_thrown:
+            return None
+        record = scenario_record.add(
+            self.settings_manager.get_difficulty().value, won)
+        # An ordinary Arcade inning leaves its `result` empty, so this also
+        # marks the row as a scenario.
+        self._db_end_game_if_open(player_score=self.scoreKeeper.get_score(),
+                                  result="WIN" if won else "LOSS")
+        return ScenarioResult(scenario, won, record)
+
     # ---------------- Pitch DB / batter profile helpers ----------------
 
     def _current_bucket_key(self):
@@ -726,6 +772,7 @@ class Game:
         saved back to are then the same one by construction.
         """
         self.game_mode = mode
+        self.scenario = None
         self.scoreKeeper.unlimited_outs = mode == "sandbox"
         # A challenge still open on the last session's final pitch must not
         # restore that session's snapshot onto this one.
@@ -1010,6 +1057,10 @@ class Game:
         select, Arcade menu, Sandbox menu) so no one path forgets to flush
         the AI/profile or close the DB game.
         """
+        # Before anything below resets the score or the difficulty it is
+        # settled by, or closes its database row.
+        if self.scenario is not None:
+            self.settle_scenario()
         self.pitcher_manager.save_all_ai()
         if self.game_mode is not None:
             self._save_batter_profile_for_current_bucket()
@@ -1852,8 +1903,8 @@ class Game:
                   self.outcome_value.get(final_outcome, 0))
 
     def check_inning_end(self):
-        """Check if the inning should end."""
-        if self.currentouts == 3 and not self.inning_ended:
+        """End the inning on the third out, or on a scenario's winning run."""
+        if not self.inning_ended and (self.currentouts == 3 or self.scenario_won()):
             self.inning_ended = True
 
             # In gameday mode, player_score and _current_half_runs are kept in
@@ -1981,6 +2032,9 @@ class Game:
         if hasattr(self, 'field_renderer'):
             print("Saving final batting statistics...")
             self.field_renderer.save_data()
+
+        if getattr(self, 'scenario', None) is not None:
+            self.settle_scenario()
 
         # What leaving a session through the menus does, done for closing the
         # window mid-session too: without it the profile lost everything since

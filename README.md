@@ -71,12 +71,11 @@ Practice mode for honing your skills against specific pitches:
 - Great for learning pitch movement and practicing timing
 
 ### Random Scenario Mode
-Challenge-based at-bats with specific game situations:
-- Clutch hitting (2 outs, runners in scoring position)
-- Two-strike battles
-- Full count scenarios (3-2)
-- Bases loaded situations
-- Various pressure scenarios
+You come up in the bottom of the ninth against a random pitcher, needing one or two runs to win:
+- The bases, outs and count are already set, from a leadoff at-bat to bases loaded with two down
+- The winning run ends it as a walk-off; the third out loses it
+- Wins in a row build a streak, kept separately for each difficulty
+- Leaving a scenario after its first pitch counts as a loss
 
 ## ⚾ Pitchers
 

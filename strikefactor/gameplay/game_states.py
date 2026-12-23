@@ -455,9 +455,24 @@ class GameplayState(GameState):
             gdt.blit_text(screen, "HOT STREAK", gdt.load_fonts()['title'],
                           (550, 10), (255, 255, 255))
 
+        self._draw_scenario_goal(screen)
+
         # ABS challenge prompt while the window is open after a taken pitch
         if self.game._challenge_window_active() and not self.game.abs_overlay.is_active():
             self._draw_abs_challenge_prompt(screen)
+
+    # Just under the outcome banner, which has the top of the screen.
+    _GOAL_Y = 106
+
+    def _draw_scenario_goal(self, screen):
+        """What a random scenario still needs. Hidden with the HUD (H)."""
+        scenario = self.game.scenario
+        if scenario is None or not self.game.key_binding_manager.is_ui_visible():
+            return
+        left = scenario.runs_needed - self.game.scoreKeeper.get_score()
+        gdt.blit_text(screen, f"BOTTOM 9  ·  NEED {left} TO WIN",
+                      gdt.load_fonts()['big'],
+                      (gdt.SCREEN_W // 2, self._GOAL_Y), gdt.FG, align='center')
 
     def _draw_abs_challenge_prompt(self, screen):
         from strikefactor.config import ABS_PINK
@@ -483,7 +498,7 @@ class GameplayState(GameState):
 
 
 class SummaryState(GameState):
-    """Arcade's end-of-inning summary."""
+    """Arcade's end-of-inning summary, and a random scenario's result."""
 
     _GRID_W = 620
 
@@ -496,6 +511,9 @@ class SummaryState(GameState):
         self.batting_line = ""
         self.pitcher_name = ""
         self.stats_updated = False
+        # The `ScenarioResult` this summary is for, or None after an ordinary
+        # inning.
+        self.scenario = None
         # ENTER plays another inning; ESC goes back to the main menu.
         self._buttons = ButtonGroup(default='play_again')
 
@@ -503,13 +521,17 @@ class SummaryState(GameState):
         return [
             Button('back_to_main_menu', "<  MAIN MENU",
                    gdt.footer_back_rect()),
-            Button('play_again', "PLAY AGAIN  >",
+            Button('play_again', f"{self._again_label()}  >",
                    gdt.footer_row_right([220])[0], style='primary'),
         ]
+
+    def _again_label(self):
+        return "NEXT SCENARIO" if self.scenario else "PLAY AGAIN"
 
     def enter(self):
         """Initialize summary state."""
         self._collect_summary()
+        self.scenario = self.game.settle_scenario()
         if not self.stats_updated:
             self._update_pitcher_stats()
             self.stats_updated = True
@@ -574,7 +596,9 @@ class SummaryState(GameState):
         action = self._buttons.handle_event(event)
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             action = 'back_to_main_menu'
-        if action == 'play_again':
+        if action == 'play_again' and self.scenario:
+            self.game.enter_random_scenario()
+        elif action == 'play_again':
             self.game.set_menu_state(0)         # the Arcade pitcher pick
         elif action == 'back_to_main_menu':
             self.game.return_to_mode_select()
@@ -587,7 +611,7 @@ class SummaryState(GameState):
         review = " / ".join(
             bindings.get_key_name(bindings.get_key_for_action(action)).upper()
             for action in VIEW_ACTIONS)
-        return (f"ENTER  PLAY AGAIN      ESC  MAIN MENU      "
+        return (f"ENTER  {self._again_label()}      ESC  MAIN MENU      "
                 f"{review}  REVIEW")
 
     def render(self, screen):
@@ -595,21 +619,36 @@ class SummaryState(GameState):
         fonts = gdt.load_fonts()
         screen.fill(gdt.BG)
         subtitle = f"VS {self.pitcher_name.upper()}" if self.pitcher_name else ""
-        gdt.draw_page_header(screen, fonts, "=== INNING OVER · ARCADE ===",
-                             subtitle, "INNING OVER.")
+        header, headline = "=== INNING OVER · ARCADE ===", "INNING OVER."
+        # The big number on the right, where the GameDay screens put the
+        # score, and the line under the grid.
+        number_label, number = "RUNS", self.runs
+        line_label, line = "BATTING LINE  ·  AVG / OBP / SLG", self.batting_line
+        cells = self.cells
+        if self.scenario:
+            record = self.scenario.record
+            header = "=== RANDOM SCENARIO · ARCADE ==="
+            # GameDay's words for the same two endings.
+            headline = "WALK-OFF!" if self.scenario.won else "TOUGH ONE."
+            number_label, number = "STREAK", record.streak
+            line_label = "ALL SCENARIOS"
+            line = (f"WON {record.won} OF {record.played}  ·  "
+                    f"BEST STREAK {record.best_streak}")
+            cells = [("NEEDED", str(self.scenario.scenario.runs_needed)),
+                     ("RUNS", str(self.runs)), *cells]
+        gdt.draw_page_header(screen, fonts, header, subtitle, headline)
 
-        # Runs, big, where the GameDay screens put the score.
         right = gdt.SCREEN_W - gdt.MARGIN_X
-        gdt.blit_text(screen, "RUNS", fonts['micro'], (right, 56), gdt.DIM,
-                      align='right')
-        gdt.blit_text(screen, str(self.runs), fonts['mega'], (right, 76),
+        gdt.blit_text(screen, number_label, fonts['micro'], (right, 56),
+                      gdt.DIM, align='right')
+        gdt.blit_text(screen, str(number), fonts['mega'], (right, 76),
                       gdt.FG, align='right')
 
-        bottom = gdt.draw_stat_grid(screen, fonts, "THIS INNING", self.cells,
+        bottom = gdt.draw_stat_grid(screen, fonts, "THIS INNING", cells,
                                     gdt.MARGIN_X, 200, self._GRID_W)
-        gdt.blit_text(screen, "BATTING LINE  ·  AVG / OBP / SLG",
+        gdt.blit_text(screen, line_label,
                       fonts['micro'], (gdt.MARGIN_X, bottom + 28), gdt.DIM)
-        gdt.blit_text(screen, self.batting_line, fonts['big'],
+        gdt.blit_text(screen, line, fonts['big'],
                       (gdt.MARGIN_X, bottom + 50), gdt.FG)
 
         gdt.blit_text(screen, self._hint(), fonts['micro'],
@@ -717,7 +756,8 @@ class InningEndState(GameState):
     On a walk-off, plays a ~3-second celebration sequence (full-screen flash,
     pulsing bases, sequenced WALK-OFF WIN banner) before exposing the
     CONTINUE button. Re-entering the state (e.g. returning from pitchviz)
-    is one-shot via a sentinel on the gameday manager.
+    is one-shot via a sentinel on the gameday manager. Winning a random
+    scenario is a walk-off too and gets the same sequence, once per scenario.
     """
 
     # Celebration phase boundaries (ms)
@@ -753,6 +793,8 @@ class InningEndState(GameState):
         self._continue_revealed = False
         # Pre-built full-screen flash surface (lazy on first walkoff).
         self._flash_surface = None
+        # The random scenario whose win has been celebrated already.
+        self._celebrated_scenario = None
 
     def buttons(self):
         """CONTINUE, once any walk-off celebration has finished.
@@ -780,6 +822,10 @@ class InningEndState(GameState):
             self._start_celebration()
             if gd is not None:
                 gd._walkoff_celebration_played = True
+        elif (self.game.scenario_won()
+              and self._celebrated_scenario is not self.game.scenario):
+            self._start_celebration()
+            self._celebrated_scenario = self.game.scenario
         else:
             # No celebration — restore the normal inning_end UI immediately.
             self._celebration_active = False
@@ -829,6 +875,9 @@ class InningEndState(GameState):
 
         # Phase 2 — swap the leading hit/walk banner for "WALK-OFF WIN!"
         if not self._banner_swapped and t >= self._CELEBRATION_BANNER_SWAP_END:
+            # A walk's own banner waits out the ABS window, which is longer
+            # than this, so left alone it would type WALK over the win.
+            self.game.banner._pending_banner = None
             self.game.banner.hide_banner()
             self.game.banner.show_banner(
                 "WALK-OFF WIN!", typing_speed=0.05

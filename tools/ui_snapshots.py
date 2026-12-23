@@ -182,6 +182,26 @@ def _stats_you(game):
     _state(game).wait_until_loaded()
 
 
+def _scenario_gameplay(game):
+    game.enter_arcade_mode()
+    game.enter_random_scenario()
+
+
+def _scenario_summary(won):
+    """Both endings, played to by hand: the winning run in, or the third out."""
+    def setup(game):
+        if game.scenario is None:
+            game.enter_random_scenario()
+        game.first_pitch_thrown = True
+        if won:
+            game.scoreKeeper.score = game.scenario.runs_needed
+        else:
+            game.currentouts = 3
+        game.check_inning_end()
+        game.continue_to_summary()
+    return setup
+
+
 def _stats_pitcher(game):
     state = _state(game)
     state.select_tab(1)
@@ -228,6 +248,9 @@ SCENES = [
     ('gameday_history_detail', _gameday_history_detail, 0),
     ('stats_you', _stats_you, 0),
     ('stats_pitcher', _stats_pitcher, 0),
+    ('scenario_gameplay', _scenario_gameplay, 0),
+    ('scenario_won', _scenario_summary(True), 0),
+    ('scenario_lost', _scenario_summary(False), 0),
 ]
 
 

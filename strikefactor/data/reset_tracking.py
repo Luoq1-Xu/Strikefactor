@@ -4,8 +4,8 @@ The wider sibling of [gameday_maintenance.py](gameday_maintenance.py), which
 snapshots only the GameDay slice. This one covers everything the game records
 about how it has been played: the whole pitch log for arcade, sandbox and
 gameday alike, the at-bat and game rows around it, the batter tendency
-profiles the pitch-selection AI reads, the batting heatmap, and the GameDay
-career record.
+profiles the pitch-selection AI reads, the batting heatmap, the scenario
+streaks, and the GameDay career record.
 
 It exists because a change to the contact geometry makes previously recorded
 play describe a *different game*. The `collision_angled` sign fix is the case
@@ -67,6 +67,7 @@ JSON_STORES = {
     'gameday_history.json': ('gameday_history.json', 'games', []),
     'gameday_sessions.json': ('gameday_sessions.json', 'sessions', []),
     'batting_stats.json': ('batting_stats.json', 'buckets', {}),
+    'scenario_record.json': ('scenario_record.json', 'buckets', {}),
 }
 
 
