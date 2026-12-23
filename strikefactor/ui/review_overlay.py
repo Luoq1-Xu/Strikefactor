@@ -151,10 +151,8 @@ class ReviewOverlay:
         return pygame.Rect(x, 102, self.game.internal_width - x - 24, self.game.internal_height - 230)
 
     def _list_rect(self):
-        return pygame.Rect(24, 207, 260, self.game.internal_height - 371)
-
-    def _history_caption_rect(self):
-        return pygame.Rect(24, self._list_rect().bottom + 8, 260, 24)
+        # Down to the content's bottom edge, so the list and the view end level.
+        return pygame.Rect(24, 207, 260, self._content_rect().bottom - 207)
 
     def _timeline(self):
         return pygame.Rect(24, self.game.internal_height - 96, self.game.internal_width - 48, 14)
@@ -302,15 +300,8 @@ class ReviewOverlay:
     def render(self, screen):
         if not self._active:
             return
-        w = self.game.internal_width
         screen.fill(gdt.BG)
-        self._text(screen, "REVIEW", pygame.Rect(24, 20, 96, 24), font='small')
         record = self.focus
-        if record:
-            balls, strikes, outs = record.count
-            title = (f"#{record.number} · {record.pitcher} · {record.pitch_type} {record.speed_mph:.0f} MPH"
-                     f" · {record.outcome_label} · {balls}-{strikes}, {outs} OUT · {record.scope}")
-            self._text(screen, title, pygame.Rect(132, 22, w - 254, 22))
         if self.sidebar:
             previous = screen.get_clip()
             area = self._list_rect()
@@ -330,8 +321,6 @@ class ReviewOverlay:
                               self.fonts['small'], (area.x + 36, y + 4), gdt.FG)
                 gdt.blit_text(screen, rec.outcome_label, self.fonts['micro'], (area.x + 36, y + 28), gdt.DIM)
             screen.set_clip(previous)
-            self._text(screen, f"{len(self.filtered)} SHOWN · {len(self.selected)} COMPARED",
-                       self._history_caption_rect(), color=gdt.DIM)
         adapter = self.adapter()
         content = self._content_rect()
         if adapter is not None:

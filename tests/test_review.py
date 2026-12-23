@@ -354,8 +354,8 @@ def test_views_seek_deterministically_and_layout_contains_controls(game, view_na
     panel.render(game.screen)
     assert pygame.image.tobytes(game.screen, 'RGB') == first
     assert random.getstate() == rng
-    assert not panel._history_caption_rect().colliderect(panel._timeline())
-    assert not panel._list_rect().colliderect(panel._history_caption_rect())
+    assert not panel._list_rect().colliderect(panel._timeline())
+    assert panel._list_rect().bottom == panel._content_rect().bottom
     buttons = panel._buttons()
     for i, (_, _, rect) in enumerate(buttons):
         assert game.screen.get_rect().contains(rect)

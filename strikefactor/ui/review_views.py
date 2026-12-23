@@ -157,11 +157,9 @@ class FieldingView:
         screen.blit(self._scaled, fitted)
         if self._fonts is None:
             self._fonts = gdt.load_fonts()
-        # `play_label` leads the row because it is the one thing here the
-        # review chrome does not already say: the play's ordinal in the
-        # session. Pitcher, pitch, speed and outcome are in `ReviewOverlay`'s
-        # title bar, so this row stays the *batted ball's* measurements.
-        stats = [self.record.play_label]
+        # The *batted ball's* measurements. Pitcher, pitch and outcome stay
+        # off the review screen.
+        stats = []
         running = self.record.running_result
         if running is not None and (running.double_play or running.outcome == outcomes.FIELDERS_CHOICE):
             stats.append(running.display_name)

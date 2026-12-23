@@ -1757,7 +1757,7 @@ class SwingReplayOverlay:
         marker = at(max(-span, min(span, rec.signed_timing_ms)))
         pygame.draw.line(surface, gdt.FG,
                          (marker, bar_y - 12), (marker, bar_y + 12), 2)
-        self._draw_assist(surface, at, bar_y, y)
+        self._draw_assist(surface, at, bar_y)
 
     def _draw_budget_ticks(self, surface, at, bar_y):
         """How much of the clock the difficulty covers for free.
@@ -1781,7 +1781,7 @@ class SwingReplayOverlay:
             pygame.draw.line(surface, gdt.DIM_SOFT,
                              (px, bar_y + 2), (px, bar_y + 7), 1)
 
-    def _draw_assist(self, surface, at, bar_y, y):
+    def _draw_assist(self, surface, at, bar_y):
         """Where the engine put the swing, against where the player put it.
 
         `bat_contact` slides a swing by up to `timing_assist_s` before sweeping
@@ -1793,7 +1793,8 @@ class SwingReplayOverlay:
         five inches of "bat over ball" that no aim error explained.
 
         Drawn dim and thin against the player's own solid marker: the bright
-        one is what they did, which is the thing worth learning.
+        one is what they did, which is the thing worth learning. Unlabelled;
+        the size of the gap between the two is the reading.
         """
         rec = self._record
         shift_ms = rec.shift_s * 1000.0
@@ -1802,9 +1803,6 @@ class SwingReplayOverlay:
         slid = at(rec.signed_timing_ms + shift_ms)
         pygame.draw.line(surface, gdt.DIM,
                          (slid, bar_y - 12), (slid, bar_y + 12), 1)
-        gdt.blit_text(surface, "ASSIST %.0f MS" % abs(shift_ms),
-                      self._f()['micro'], (slid, y + 34), gdt.DIM,
-                      align='center')
 
     def _timing_text(self):
         rec = self._record

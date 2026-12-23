@@ -22,8 +22,6 @@ Type and inning/session filters affect the list, not existing checkmarks. Select
 Filtered is additive; Clear is global. Up/Down navigate the filtered list; the
 mouse wheel scrolls it. Hide List gives the active view the full content column.
 Missing recordings are explained, not replaced with the latest unrelated clip.
-The focused pitch number, pitcher, type, velocity, result and pre-pitch count
-remain visible above every view.
 
 Shared transport: play/pause, restart, seekable timeline with event snapping,
 previous/next event, three view-specific speeds and loop. Space restarts from a
@@ -37,8 +35,8 @@ not hold again; every loop pass does), and from there the rate eases from the
 chosen speed up to 1× over 200 ms of pitch time, so a fly ball's flight is not
 a minute long at 1/12×. Remapped view shortcuts win over local transport shortcuts (except
 close), and all those controls remain available as buttons. The workspace prints
-no key hints and no clock line, and Swing's picture carries no camera or plate
-captions.
+no heading, title line, key hints or clock line; Swing's picture carries no
+camera or plate captions, and its assist marker is unlabelled.
 
 Each view retains its own playback position, speed and loop state when switching
 away and back. Changing the focused pitch does not restart a trajectory
@@ -178,7 +176,7 @@ view-state preservation, deterministic seeking, source timestamps, FPS-independe
 transport, isotropic swing layout, modal return/QUIT/error handling, and event
 batch isolation. Existing swing and fielding geometry/rendering tests remain in
 place. Headless visual previews were also checked with the list both open and
-closed; the history count and the timeline have separate layout bounds.
+closed; the history list ends level with the view, above the timeline.
 
 ```bash
 pytest -n0 tests/test_review.py tests/test_swing_replay.py tests/test_fielding_replay.py
