@@ -18,10 +18,8 @@ class Misiorowski(Pitcher):
 
     # (shown until this many ms after the pitch starts, sprite, xoffset,
     # yoffset); the last sprite, his finish, has None and stays up. One
-    # sprite per video frame (~33 ms apart) at the speed of his real
-    # delivery, so it moves like the video: the release sprite (28, ball in
-    # hand) comes up at the 1100 ms windup as the ball appears at its hand,
-    # and the follow-through plays out while the ball is on its way.
+    # sprite per video frame (~33 ms apart). Frame 28 starts just after
+    # the 1100 ms windup. Its hand is empty so only the live ball appears.
     SPRITE_TIMELINE = [
         (233, 1, 0, 0),
         (267, 2, -1, 0),
@@ -73,12 +71,11 @@ class Misiorowski(Pitcher):
     ]
 
     def __init__(self, screen, loadfunc) -> None:
-        # Release point = the ball in his hand in sprite 28, so the ball
-        # appears from the hand. That puts his release lower than the rest of
-        # the roster, which he is: 5.2 ft on Statcast despite standing 6'7".
-        super().__init__((screen.get_width() / 2) - 26,
-                         (screen.get_height() / 3) + 172,
-                         pygame.Vector2((screen.get_width() / 2) - 55, (screen.get_height() / 3) + 217),
+        x = screen.get_width() / 2 - 26
+        y = screen.get_height() / 3 + 172
+        # Frame 28 starts at (-32, 41). The live ball touches his
+        # fingertips when drawn at (4, 6) within that sprite.
+        super().__init__(x, y, pygame.Vector2(x - 28, y + 47),
                          screen,
                          'Jacob Misiorowski',
                          1100,

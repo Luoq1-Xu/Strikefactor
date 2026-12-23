@@ -10,16 +10,15 @@ class Sasaki(Pitcher):
 
     Sprites were cut from a home-plate-view video by
     tools/make_pitcher_sprites.py, one for every frame of the clip
-    (--frames all --timing video); the timeline and positions below are the
-    ones it wrote to sprite_builds/sasaki_full/draw_pitcher.txt, placed where
-    the old hand-made set stood.
+    (--frames all --timing video). Frames 43–45 and 49–51 have extra
+    space on the left for the glove, accounted for in the offsets below.
     """
 
     # (shown until this many ms after the pitch starts, sprite, xoffset,
     # yoffset); the last sprite, his finish, has None and stays up. One
     # sprite per video frame (~33 ms apart) at the speed of his real
-    # delivery, so it moves like the video: the release sprite (55, ball in
-    # hand) comes up at the 1760 ms windup as the ball appears at his hand,
+    # delivery. The release sprite (55, empty hand) comes up just after
+    # the 1760 ms windup as the live ball appears at his fingertips,
     # and the follow-through plays out while the ball is on its way. The
     # windup is that long because his full windup is: 1.75 s from the first
     # move of his hands to release.
@@ -66,15 +65,15 @@ class Sasaki(Pitcher):
         (1293, 40, -22, 13),
         (1323, 41, -24, 15),
         (1357, 42, -25, 17),
-        (1392, 43, -22, 19),
-        (1427, 44, -21, 20),
-        (1462, 45, -11, 22),
+        (1392, 43, -26, 19),
+        (1427, 44, -25, 20),
+        (1462, 45, -23, 22),
         (1497, 46, -17, 23),
         (1530, 47, -13, 24),
         (1562, 48, -8, 24),
-        (1593, 49, -2, 24),
-        (1625, 50, 17, 24),
-        (1657, 51, 17, 24),
+        (1593, 49, -7, 24),
+        (1625, 50, 2, 24),
+        (1657, 51, 9, 24),
         (1690, 52, 17, 21),
         (1725, 53, 10, 22),
         (1760, 54, -5, 13),
@@ -98,10 +97,11 @@ class Sasaki(Pitcher):
     ]
 
     def __init__(self, screen, loadfunc) -> None:
-        # Release point = the ball in his hand in sprite 55.
-        super().__init__((screen.get_width() / 2) - 30,
-                         (screen.get_height() / 3) + 180,
-                         pygame.Vector2((screen.get_width() / 2) - 30, (screen.get_height() / 3) + 199),
+        x = screen.get_width() / 2 - 30
+        y = screen.get_height() / 3 + 180
+        # Frame 55 starts at (-6, 10). The live ball at (4, 4) in that
+        # frame touches the fingertips without a second ball in the PNG.
+        super().__init__(x, y, pygame.Vector2(x - 2, y + 14),
                          screen,
                          'Roki Sasaki',
                          1760,

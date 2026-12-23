@@ -18,11 +18,8 @@ class Yamamoto(Pitcher):
     # (shown until this many ms after the pitch starts, sprite, xoffset,
     # yoffset); the last sprite, his finish in fielding position, has None
     # and stays up. One sprite per game frame (~17 ms apart) at the speed
-    # of his real delivery, so it moves like the video: the release sprite
-    # (95, ball at his fingertips) comes up at the 1550 ms windup as the ball
-    # appears at his hand, and the follow-through plays out while the ball is
-    # on its way. The windup is 1550 ms, the length of his real delivery from the
-    # first drift of his hands out of the set to release.
+    # of his real delivery. Frame 95 starts just after the 1550 ms windup.
+    # Its hand is empty so only the live ball appears at release.
     SPRITE_TIMELINE = [
         (1, 1, 0, 0),
         (16, 2, 0, 0),
@@ -160,10 +157,11 @@ class Yamamoto(Pitcher):
     ]
 
     def __init__(self, screen, loadfunc) -> None:
-        # Release point = the ball at his fingertips in sprite 95.
-        super().__init__((screen.get_width() / 2) - 30,
-                         (screen.get_height() / 3) + 175,
-                         pygame.Vector2((screen.get_width() / 2) - 36, (screen.get_height() / 3) + 210),
+        x = screen.get_width() / 2 - 30
+        y = screen.get_height() / 3 + 175
+        # Frame 95 starts at (-12, 29). The live ball touches his
+        # fingertips when drawn at (3, 4) within that sprite.
+        super().__init__(x, y, pygame.Vector2(x - 9, y + 33),
                          screen,
                          'Yoshinobu Yamamoto',
                          1550,

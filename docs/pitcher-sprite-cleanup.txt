@@ -1,0 +1,45 @@
+Clean up [PITCHER]'s existing Strikefactor sprites using [REFERENCE VIDEO].
+Apply the fixes in the game and verify the entire delivery, one pitcher at
+a time. Use the same approach as the Sasaki cleanup.
+
+1. Start from the current game assets
+
+Back up the current PNGs in strikefactor/assets/images/<pitcher>/ so earlier
+fixes are preserved. Read the pitcher's file in strikefactor/pitchers/ for
+frame order, timing, offsets and release point. Keep these settings and the
+original canvas sizes. If a clipped glove needs extra room, compensate for
+any left or top padding in that frame's draw offset.
+
+2. Find the artifacts
+
+Render every frame through draw_pitcher with the live ball hidden. Make
+numbered contact sheets on six solid backgrounds. Sample the main jersey
+color from opaque fabric (Sasaki used #2D3283), then use orange #FF9F43,
+white #FFFFFF, bright mint #66FFE0, dark plum #240E36 and black #000000.
+
+Inspect at game size and zoomed in. Check gaps between glove and face,
+elbow and torso, and between the legs. Look for stuck scenery, stray
+pixels, colored fringes, missing glove or cap edges and ball streaks.
+Compare suspect frames with their neighbors and the matching video pose.
+Align the video crop to the sprite before tracing a repair.
+
+3. Repair only the affected pixels
+
+Use small, softly feathered masks to make trapped background transparent.
+Where field color bleeds into a blurred sleeve or glove, correct the color
+using nearby fabric or leather while keeping the shading and motion blur.
+Restore missing details from the aligned clip or a nearby unobstructed frame.
+Avoid global color removal, which can erase real parts of the uniform.
+
+4. Check the release and repeat the review
+
+Turn the live ball back on. Step through the last held-ball frame, release
+and follow-through. Check for one ball leaving the fingertips without a
+gap, sudden size change or duplicate. Remove any recorded ball or streak
+that overlaps the live pitch. Preserve the fingers and existing pitch physics.
+
+Rerender every frame on all six backgrounds after the final edit. Check for
+clipping, detached pixels and flicker at normal and quarter speed. Run the
+project tests. Save before/after close-ups, numbered sheets and a playback
+preview in sprite_builds/<pitcher>_check/. Report changed frames, what you
+verified and anything still uncertain.
