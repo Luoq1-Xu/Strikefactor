@@ -29,6 +29,7 @@ PITCHER_HANDEDNESS = {
     'sasaki': 'RHP',
     'mcclanahan': 'LHP',
     'misiorowski': 'RHP',
+    'ashby': 'LHP',
 }
 
 # Display names for the arsenal rows. An unlisted code is shown as itself.

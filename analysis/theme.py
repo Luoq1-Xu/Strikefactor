@@ -51,6 +51,7 @@ PITCHER_DISPLAY = {
     "Yamamoto": "Yoshinobu Yamamoto",
     "shanemcclanahan": "Shane McClanahan",
     "jacobmisiorowski": "Jacob Misiorowski",
+    "aaronashby": "Aaron Ashby",
 }
 
 # pitches.pitcher_hand was NULL for every pitcher but Yamamoto until the
@@ -65,6 +66,7 @@ PITCHER_HAND = {
     "Yamamoto": "R",
     "rokisasaki": "R",
     "jacobmisiorowski": "R",
+    "aaronashby": "L",
 }
 
 

@@ -94,6 +94,7 @@ def test_roster_constant_matches_pitcher_modules():
     """config.ALL_PITCHERS is meant to be the single source of truth: one
     pitcher class per roster key, and every one of them says which hand it
     throws with, which is what the DB's pitcher_hand is read from."""
+    from strikefactor.pitchers.Ashby import Ashby
     from strikefactor.pitchers.Degrom import Degrom
     from strikefactor.pitchers.Mcclanahan import Mcclanahan
     from strikefactor.pitchers.Misiorowski import Misiorowski
@@ -101,7 +102,7 @@ def test_roster_constant_matches_pitcher_modules():
     from strikefactor.pitchers.Sasaki import Sasaki
     from strikefactor.pitchers.Yamamoto import Yamamoto
 
-    classes = (Degrom, Mcclanahan, Misiorowski, Sale, Sasaki, Yamamoto)
+    classes = (Ashby, Degrom, Mcclanahan, Misiorowski, Sale, Sasaki, Yamamoto)
     assert set(config.ALL_PITCHERS) == {cls.__name__.lower() for cls in classes}
 
     import pygame

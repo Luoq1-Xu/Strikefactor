@@ -45,7 +45,7 @@ ZONE_CENTER_Y = (_ZONE_TOP_PX + _ZONE_BOTTOM_PX) / 2
 
 # Canonical pitcher roster (internal keys). Single source of truth for the
 # pitchers available across GameDay / Sandbox / random scenarios.
-ALL_PITCHERS = ['sale', 'degrom', 'yamamoto', 'sasaki', 'mcclanahan', 'misiorowski']
+ALL_PITCHERS = ['sale', 'degrom', 'yamamoto', 'sasaki', 'mcclanahan', 'misiorowski', 'ashby']
 
 def get_path(orig_path):
     """A read-only resource shipped inside the package (assets, seed AIs,

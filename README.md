@@ -80,7 +80,7 @@ Challenge-based at-bats with specific game situations:
 
 ## ⚾ Pitchers
 
-Six elite pitchers, each with unique pitch arsenals and AI behavior:
+Seven elite pitchers, each with unique pitch arsenals and AI behavior:
 
 | Pitcher | Hand | Pitches |
 |---------|------|---------|
@@ -90,8 +90,9 @@ Six elite pitchers, each with unique pitch arsenals and AI behavior:
 | **Yoshinobu Yamamoto** | R | Fastball (96), Splitter (89), Curveball (73) |
 | **Shane McClanahan** | L | Fastball (97), Slider (83), Changeup (87), Curveball (78) |
 | **Jacob Misiorowski** | R | Fastball (101), Cutter (96), Slider (92), Curveball (88) |
+| **Aaron Ashby** | L | Sinker (98), Curveball (84), Slider (85), Changeup (92) |
 
-Each pitcher except Misiorowski has a pre-trained Q-learning AI model (his starts fresh and learns as you play) that adapts pitch selection based on the game situation. Pitchers also use an intent-based targeting system that classifies count state (first pitch, ahead, behind, even, full) and adjusts zone/edge/chase/ball probabilities accordingly, with per-pitch-type biases (e.g., fastballs target the zone more, sliders target the chase zone).
+Each pitcher except Misiorowski and Ashby has a pre-trained Q-learning AI model (theirs start fresh and learn as you play) that adapts pitch selection based on the game situation. Pitchers also use an intent-based targeting system that classifies count state (first pitch, ahead, behind, even, full) and adjusts zone/edge/chase/ball probabilities accordingly, with per-pitch-type biases (e.g., fastballs target the zone more, sliders target the chase zone).
 
 ## 🎮 Controls
 

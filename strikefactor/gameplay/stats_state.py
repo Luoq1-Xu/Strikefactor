@@ -51,7 +51,7 @@ class StatsState(GameState):
 
     # YOU tab
     _YOU_ZONE = pygame.Rect(40, 350, 380, _BODY_BOTTOM - 350)
-    _YOU_SPLITS = pygame.Rect(460, _BODY_Y, charts.SPLITS_MIN_W, 252)
+    _YOU_SPLITS = pygame.Rect(460, _BODY_Y, charts.SPLITS_MIN_W, _BODY_BOTTOM - _BODY_Y)
     # A pitcher's tab
     _ARSENAL = pygame.Rect(40, _BODY_Y, charts.ARSENAL_MIN_W, _BODY_BOTTOM - _BODY_Y)
     _LOCATIONS = pygame.Rect(640, _BODY_Y, 260, _BODY_BOTTOM - _BODY_Y)

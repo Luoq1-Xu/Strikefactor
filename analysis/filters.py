@@ -97,6 +97,7 @@ PITCHER_ALIASES = {
     "sasaki": "rokisasaki",
     "yamamoto": "Yamamoto",
     "misiorowski": "jacobmisiorowski",
+    "ashby": "aaronashby",
 }
 
 
@@ -128,7 +129,7 @@ def add_filter_args(parser):
              "inside/outside in location plots.")
     parser.add_argument(
         "--pitcher", default=None,
-        help="Limit to one pitcher (accepts sale/degrom/mcclanahan/misiorowski/sasaki/yamamoto).")
+        help="Limit to one pitcher (accepts ashby/sale/degrom/mcclanahan/misiorowski/sasaki/yamamoto).")
     return parser
 
 
