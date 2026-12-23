@@ -143,8 +143,9 @@ def _seed_arcade_history(game, per_pitcher=160):
     """Write a seeded, made-up Arcade history into the scratch database.
 
     No scene throws an Arcade pitch, so without this STATS would only ever
-    show its empty state. Misiorowski is left out, so his tab shows the
-    never-faced message. Its own RNG, so the scenes before it are unchanged.
+    show its empty state. Misiorowski and Ashby are left out, so their
+    tabs show the never-faced message. Its own RNG, so the scenes before it
+    are unchanged.
     """
     from strikefactor.data.pitch_database import PitchDatabaseService
 

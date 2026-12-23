@@ -1,10 +1,10 @@
 """The clubs a series is played against, easiest first.
 
-Every one of the six pitchers throws for every club; what differs is who
-starts. The three in the rotation take turns and never relieve, and the other
-three are the bullpen, so a club's staff is the same all series and its arms
-can tire. A club also hits better or worse, which is the rest of what makes it
-easy or hard: `tools.series_odds` plays series against each.
+Every pitcher on the roster throws for every club; what differs is who starts.
+The three in the rotation take turns and never relieve, and the others are the
+bullpen, so a club's staff is the same all series and its arms can tire. A
+club also hits better or worse, which is the rest of what makes it easy or
+hard: `tools.series_odds` plays series against each.
 """
 
 from dataclasses import dataclass

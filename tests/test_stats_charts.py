@@ -6,6 +6,7 @@ import pygame
 import pytest
 
 from strikefactor.data import arcade_stats as stats
+from strikefactor.gameplay.stats_state import StatsState
 from strikefactor.ui import gameday_theme as gdt
 from strikefactor.ui import stats_charts as charts
 
@@ -84,7 +85,7 @@ def test_the_arsenal_table_stays_inside_its_rect(fonts):
 
 
 def test_the_splits_table_stays_inside_its_rect(fonts):
-    rect = pygame.Rect(460, 344, charts.SPLITS_MIN_W, 252)
+    rect = StatsState._YOU_SPLITS       # one row per pitcher on the roster
     line = {'innings': 161, 'pa': 1480, 'avg': 0.240, 'obp': 0.252,
             'slg': 1.392, 'k_pct': 0.3, 'ops': 1.644}
     rows = [(tab, line if i % 2 else None)

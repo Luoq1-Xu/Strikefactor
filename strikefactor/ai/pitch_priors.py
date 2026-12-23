@@ -52,6 +52,13 @@ BASE_USAGE = {
         'SL': 0.108,
         'CB': 0.107,
     },
+    # 2026 regular season. His 2% four-seamer isn't in the game's arsenal.
+    'ashby': {
+        'SI': 0.522,
+        'CB': 0.217,
+        'SL': 0.127,
+        'CH': 0.116,
+    },
 }
 
 

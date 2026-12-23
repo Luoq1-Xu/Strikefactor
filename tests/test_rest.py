@@ -129,8 +129,9 @@ def test_a_series_names_both_starters_and_the_bullpen():
     gm = _game(3, "yesavage")
     assert gm.current_pitcher_name == CLUB.rotation[2]
     assert gm.current_player_pitcher_name == "yesavage"
-    came_in = [gm.substitute_relief_pitcher() for _ in range(4)]
-    assert sorted(came_in[:3]) == sorted(CLUB.bullpen) and came_in[3] is None
+    came_in = [gm.substitute_relief_pitcher() for _ in CLUB.bullpen]
+    assert sorted(came_in) == sorted(CLUB.bullpen)
+    assert gm.substitute_relief_pitcher() is None
     assert not set(CLUB.rotation) & set(came_in)
 
 

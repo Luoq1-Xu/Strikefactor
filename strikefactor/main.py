@@ -24,6 +24,7 @@ from strikefactor.gameplay.prewarm import prewarm_gameplay
 from strikefactor.gameplay.random_scenario import Scenario, random_scenario
 from strikefactor.gameplay.review_store import ReviewStore
 from strikefactor.helpers import ScoreKeeper
+from strikefactor.pitchers.Ashby import Ashby
 from strikefactor.pitchers.Degrom import Degrom
 
 # Import pitcher classes
@@ -129,6 +130,7 @@ class PitcherManager:
             'sasaki': Sasaki(self.screen, self.asset_manager.load_pitcher_sprites),
             'mcclanahan': Mcclanahan(self.screen, self.asset_manager.load_pitcher_sprites),
             'misiorowski': Misiorowski(self.screen, self.asset_manager.load_pitcher_sprites),
+            'ashby': Ashby(self.screen, self.asset_manager.load_pitcher_sprites),
         }
         
         # Pitcher-specific tunnel pairs: {pitch: [good follow-ups]}
@@ -155,6 +157,10 @@ class PitcherManager:
             'misiorowski': {
                 'FF': ['CB', 'SL', 'FC'], 'FC': ['FF', 'CB'],
                 'SL': ['FF', 'CB'], 'CB': ['FF', 'FC'],
+            },
+            'ashby': {
+                'SI': ['CH', 'SL', 'CB'], 'CB': ['SI'],
+                'SL': ['SI', 'CH'], 'CH': ['SI', 'SL'],
             },
         }
 
