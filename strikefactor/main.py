@@ -884,6 +884,30 @@ class Game:
             player_is_home=self.settings_manager.get_gameday_side() == "home",
         ))
 
+    def enter_series(self):
+        """The SERIES screen: the clubs, or the series being played."""
+        self.in_gameday_mode = True
+        self.gameday_manager = None
+        self.menu_state = 'series'
+        self.state_manager.change_state('series')
+
+    def start_series(self, club_key: str):
+        """A new best-of-five, in the park and at the difficulty set now."""
+        from strikefactor.data import series_store
+        series_store.begin(club_key, self.settings_manager.get_ballpark(),
+                           self.settings_manager.get_difficulty().value)
+        self.enter_series()
+
+    def leave_gameday_game(self):
+        """Out of a game, finished or not, to the screen it was started from,
+        which is where it can be gone on with."""
+        in_series = self.series is not None
+        self._teardown_active_session()
+        if in_series:
+            self.enter_series()
+        else:
+            self.enter_gameday_mode()
+
     def play_series_game(self, player_starter: str = None):
         """Go on with the series: back into its game in progress, or into the
         next one with ``player_starter`` on the mound for the player."""
@@ -1168,10 +1192,7 @@ class Game:
                 self.state_manager.current_state_name in ('sandbox_gameplay', 'sandbox_menu'):
             self.return_to_sandbox_menu()
         elif self.in_gameday_mode:
-            # GameDay's menu is its setup screen, where the game just left
-            # can be resumed from its last half-inning.
-            self._teardown_active_session()
-            self.enter_gameday_mode()
+            self.leave_gameday_game()
         else:
             self.set_menu_state(0)
 

@@ -202,6 +202,51 @@ def _scenario_summary(won):
     return setup
 
 
+def _series_pick(game):
+    game.return_to_mode_select()
+    game.enter_series()
+
+
+def _series_win(game, won, starter):
+    """Finish the next series game by hand, both starters worked hard."""
+    game.play_series_game(starter)
+    gm = game.gameday_manager
+    gm.player_score, gm.opponent_score = (6, 4) if won else (2, 3)
+    gm.player_inning_scores = gm.opponent_inning_scores = [0] * 9
+    gm.get_active_pitcher_stats().pitch_count = 88
+    for stats, pitches in zip(gm.player_pitcher_stats.values(), (94, 31, 22)):
+        stats.pitch_count = pitches
+    gm.game_over = True
+    game.state_manager.change_state('gameday_transition')
+
+
+def _series_midway(game):
+    for won, starter in ((True, 'kershaw'), (False, 'scherzer')):
+        _series_win(game, won, starter)
+        game.leave_gameday_game()
+
+
+def _series_in_progress(game):
+    game.play_series_game('glasnow')
+    game.leave_gameday_game()
+
+
+def _series_replace(game):
+    game.state_manager.current_state.picking = True
+
+
+def _series_final(game):
+    game.return_to_mode_select()
+    game.enter_series()
+    _series_win(game, True, 'glasnow')
+
+
+def _series_over(game):
+    game.leave_gameday_game()
+    _series_win(game, True, 'kershaw')
+    game.leave_gameday_game()
+
+
 def _stats_pitcher(game):
     state = _state(game)
     state.select_tab(1)
@@ -254,6 +299,14 @@ SCENES = [
     ('scenario_gameplay', _scenario_gameplay, 0),
     ('scenario_won', _scenario_summary(True), 0),
     ('scenario_lost', _scenario_summary(False), 0),
+    ('series_pick', _series_pick, 0),
+    ('series_new', lambda g: g.start_series('nightcaps'), 0),
+    ('series_midway', _series_midway, 0),
+    ('series_in_progress', _series_in_progress, 0),
+    ('series_replace', _series_replace, 0),
+    ('series_game_final', _series_final, 0),
+    ('series_over', _series_over, 0),
+    ('series_record', _series_replace, 0),
 ]
 
 

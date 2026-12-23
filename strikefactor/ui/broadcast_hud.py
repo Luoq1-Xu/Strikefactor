@@ -99,12 +99,7 @@ class BroadcastHUD:
             cy += surf.get_height() - 2
 
     def _opponent_abbrev(self, gameday_manager):
-        # Try common attribute names; fall back to a generic label.
-        for attr in ("opponent_abbrev", "opponent_short", "opponent_name", "opponent"):
-            val = getattr(gameday_manager, attr, None)
-            if isinstance(val, str) and val:
-                return val[:3].upper()
-        return "OPP"
+        return gameday_manager.opponent_abbrev
 
     # --- bottom-left: pitcher + last pitch --------------------------------------
 

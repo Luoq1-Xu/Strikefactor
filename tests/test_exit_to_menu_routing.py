@@ -16,11 +16,13 @@ class _StubGame:
     """Records which exit path `exit_to_menu` took."""
 
     exit_to_menu = Game.exit_to_menu
+    leave_gameday_game = Game.leave_gameday_game
 
     def __init__(self, gamemode, state_name, in_gameday_mode=False):
         self.current_gamemode = gamemode
         self.in_gameday_mode = in_gameday_mode
         self.state_manager = _StubStateManager(state_name)
+        self.series = None
         self.went = None
         self.torn_down = False
 
@@ -32,9 +34,13 @@ class _StubGame:
 
     def _teardown_active_session(self):
         self.torn_down = True
+        self.series = None
 
     def enter_gameday_mode(self):
         self.went = 'gameday_setup'
+
+    def enter_series(self):
+        self.went = 'series'
 
 
 def test_sandbox_gameplay_escapes_to_sandbox_menu():
@@ -63,4 +69,12 @@ def test_gameday_gameplay_escapes_to_gameday_setup():
     g = _StubGame(0, 'gameplay', in_gameday_mode=True)
     g.exit_to_menu()
     assert g.went == 'gameday_setup'
+    assert g.torn_down
+
+
+def test_a_series_game_escapes_to_the_series():
+    g = _StubGame(0, 'gameplay', in_gameday_mode=True)
+    g.series = object()
+    g.exit_to_menu()
+    assert g.went == 'series'
     assert g.torn_down

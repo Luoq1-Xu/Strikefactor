@@ -138,7 +138,7 @@ class Scorebug:
 
             # Scores. player_score is folded incrementally per at-bat via
             # record_player_at_bat, so it's always live.
-            opp_text = self.small_font.render(f"OPP {gm.opponent_score}", True, self.TEXT_COLOR)
+            opp_text = self.small_font.render(f"{gm.opponent_abbrev} {gm.opponent_score}", True, self.TEXT_COLOR)
             you_text = self.small_font.render(f"YOU {gm.player_score}", True, self.TEXT_COLOR)
             screen.blit(opp_text, (x, y_center - 4))
             screen.blit(you_text, (x + 65, y_center - 4))

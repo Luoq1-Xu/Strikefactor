@@ -11,7 +11,7 @@ import pygame
 import pygame.gfxdraw
 
 from strikefactor import outcomes, paths
-from strikefactor.gameplay import park
+from strikefactor.gameplay import clubs, park
 from strikefactor.gameplay.gameday_manager import GameDayManager, get_pitcher_attrs
 from strikefactor.ui import gameday_theme as gdt
 from strikefactor.ui.pitcher_select import PitcherSelect
@@ -1329,7 +1329,8 @@ class GameDayState(GameState):
 
     def _extra_buttons(self):
         """RESUME only appears when there's an in-progress game to resume."""
-        extras = [('gameday_past_games', "PAST GAMES")]
+        extras = [('gameday_series', "SERIES"),
+                  ('gameday_past_games', "PAST GAMES")]
         if self._has_resume:
             extras.insert(0, ('gameday_resume', "RESUME"))
         return extras
@@ -1370,6 +1371,8 @@ class GameDayState(GameState):
             self.game.return_to_mode_select()
         elif action == 'gameday_resume':
             self.game.enter_gameday_resume()
+        elif action == 'gameday_series':
+            self.game.enter_series()
         elif action == 'gameday_past_games':
             self.game.enter_gameday_history()
         return True
@@ -1431,6 +1434,8 @@ class GameDayTransitionState(GameState):
         action, label = self._PRIMARY[self.phase]
         if self.phase == "SHOW_SCORE" and self.game.gameday_manager.is_top_inning:
             label = "NEXT HALF  >"      # the home team still has this inning
+        elif self.phase == "FINAL" and self.game.gameday_manager.series_game:
+            label = "SERIES  >"
         out = [
             Button(action, label, pygame.Rect(self._BTN_PRIMARY_RECT),
                    style='primary'),
@@ -1810,10 +1815,9 @@ class GameDayTransitionState(GameState):
                         gdt.DIM_SOFT, align='center')
 
     def _return_to_menu(self):
-        """NEXT GAME: close this one out and go back to GameDay's setup."""
+        """NEXT GAME, or SERIES: close this one out."""
         self.game.current_pitcher.clear_fatigue_stats()
-        self.game._teardown_active_session()
-        self.game.enter_gameday_mode()
+        self.game.leave_gameday_game()
 
     # ============================================================
     # Refreshed GameDay layout — monochrome retro/CRT aesthetic.
@@ -1866,23 +1870,29 @@ class GameDayTransitionState(GameState):
     # ---- Player batting-line stats (used by SHOW_SCORE + FINAL) -
 
     def _player_batting_stats(self):
-        """Aggregate stats from the event log for the player's batting line."""
+        """The player's batting line in this game."""
         mgr = self.game.gameday_manager
+        return {**self.batting_line(mgr.event_log), 'R': mgr.player_score}
+
+    @classmethod
+    def batting_line(cls, events):
+        """The player's batting line over ``events``, without the R, which is
+        the team's score and not in them."""
         ab = h = hr = rbi = bb = so = 0
-        for event in mgr.event_log:
+        for event in events:
             if event.opponent_batting:
                 continue
-            if event.result in self._HIT_RESULTS:
+            if event.result in cls._HIT_RESULTS:
                 ab += 1
                 h += 1
                 if event.result == 'HOME RUN':
                     hr += 1
-            elif event.result in self._OUT_RESULTS:
+            elif event.result in cls._OUT_RESULTS:
                 # A sacrifice fly is an out but not an at-bat (Rule 9.02(a)).
                 ab += 0 if event.sacrifice_fly else 1
                 if event.result == 'STRIKEOUT':
                     so += 1
-            elif event.result in self._REACH_RESULTS:
+            elif event.result in cls._REACH_RESULTS:
                 # Nor is a dropped fly that would have been one (9.08(d)).
                 ab += 0 if event.sacrifice_fly else 1
             elif event.result == 'WALK':
@@ -1891,7 +1901,7 @@ class GameDayTransitionState(GameState):
             # let in is not batted in (Rule 9.04).
             rbi += event.rbi
         avg = (h / ab) if ab else 0.0
-        return {'AB': ab, 'R': mgr.player_score, 'H': h, 'HR': hr,
+        return {'AB': ab, 'H': h, 'HR': hr,
                 'RBI': rbi, 'BB': bb, 'SO': so, 'AVG': avg}
 
     def _notable_plays(self, limit=3):
@@ -1931,7 +1941,8 @@ class GameDayTransitionState(GameState):
             box['opponent_total'], box['player_total'],
             opp_hits=opp_hits, plr_hits=plr_hits,
             opp_errors=opp_errors, plr_errors=plr_errors,
-            current_inning=current_inning, player_first=not gm.player_is_home)
+            current_inning=current_inning, player_first=not gm.player_is_home,
+            opp_label=gm.opponent_name.upper())
 
     # ---- Stat grid (YOUR LINE) ----------------------------------
 
@@ -2094,7 +2105,7 @@ class GameDayTransitionState(GameState):
         gm = self.game.gameday_manager
 
         if self.phase == "SIMULATING":
-            header = "=== OPPONENT BATTING · GAMEDAY ==="
+            header = f"=== {gm.opponent_name.upper()} BATTING · GAMEDAY ==="
         elif self.phase == "LEADOFF":
             header = "=== FIRST PITCH · GAMEDAY ==="
         else:
@@ -2169,7 +2180,7 @@ class GameDayTransitionState(GameState):
         gm = self.game.gameday_manager
 
         if self.phase == "SIMULATING" and self.simulation_complete:
-            self._blit_text(screen, "OPPONENT AT-BATS",
+            self._blit_text(screen, f"{gm.opponent_name.upper()} AT-BATS",
                             f['micro'], (x, y), self._DIM)
             y += 26
             for ev_str in self.opponent_events[-6:]:
@@ -2730,6 +2741,10 @@ class GameDayHistoryState(_GameDayListState):
             ballpark = park.PARKS.get(game.get('ballpark'), park.NEUTRAL)
             side = "HOME" if game['player_is_home'] else "AWAY"
             where = f"   ·   {side}, {ballpark.name.upper()}"
+        club = clubs.CLUBS.get(game.get('club'))
+        if club is not None:
+            where += (f"   ·   GAME {game['series_game']['game']}"
+                      f" OF THE {club.nickname.upper()} SERIES")
         gdt.blit_text(screen, f"{diff}   ·   OPPONENT STARTER: {starter}{where}",
                       f['small'], (gdt.MARGIN_X, 146), gdt.DIM)
 
@@ -2749,6 +2764,7 @@ class GameDayHistoryState(_GameDayListState):
             opp_hits=opponent_hits, plr_hits=player_hits,
             opp_errors=opponent_errors, plr_errors=player_errors,
             player_first=not game.get('player_is_home', True),
+            opp_label=club.nickname.upper() if club else "OPPONENT",
         )
 
         if self._detail_plays:

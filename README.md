@@ -62,6 +62,14 @@ Full 9-inning baseball simulation featuring:
 - Retro-styled inning-by-inning box score panel
 - Career win/loss record saved across sessions
 
+### Series
+A best-of-five against one club, from GameDay's SERIES button:
+- Three clubs, each with its own park, three-man rotation and bullpen, and each a better-hitting side than the last
+- Games 1, 2 and 5 are in your park and games 3 and 4 in theirs
+- You choose your starter for every game. Pitchers on both sides carry tiredness from one game into the next: tired arms are pulled sooner, yours give up more hits and theirs are slower and easier to time
+- Leave at any point and pick it up again from the same button. Starting a new series forfeits the one in progress
+- Every game counts in your GameDay record, and series won and lost are kept for each club
+
 ### Sandbox Mode
 Practice mode for honing your skills against specific pitches:
 - Endless play with unlimited outs; runners use normal advances and tag-ups throughout

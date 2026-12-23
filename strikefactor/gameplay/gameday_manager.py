@@ -467,10 +467,13 @@ class GameDayManager:
         """An empty line for ``name``, with the rest he has had."""
         return PitcherStats(name, self.carried.get(name, 0), self._workload(name))
 
+    def short_rest(self, name: str) -> float:
+        """The share of a full outing ``name`` came into this game short of."""
+        return self.carried.get(name, 0) / self._workload(name)
+
     def _rested(self, names: List[str]) -> List[str]:
         """The ones among ``names`` with enough left to be used freely."""
-        return [n for n in names
-                if self.carried.get(n, 0) <= rest.SPENT_SHARE * self._workload(n)]
+        return [n for n in names if self.short_rest(n) <= rest.SPENT_SHARE]
 
     def carried_into_next_game(self) -> Dict[str, int]:
         """Pitches still in each arm of both staffs a day after this game.
@@ -838,7 +841,7 @@ class GameDayManager:
 
         def first_with_role(target: str) -> Optional[str]:
             return min((p for p in pool if role_of(p) == target), default=None,
-                       key=lambda p: self.carried.get(p, 0) / self._workload(p))
+                       key=self.short_rest)
 
         lead = self.player_score - self.opponent_score  # >0 means we lead
         inning = self.current_inning

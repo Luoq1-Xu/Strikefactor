@@ -12,9 +12,15 @@ from typing import Optional
 from strikefactor.gameplay import clubs
 from strikefactor.gameplay.gameday_manager import GameDayManager
 
+GAMES = 5
 WINS_NEEDED = 3
 # The player has home advantage: the first two and the decider.
 HOME_GAMES = (1, 2, 5)
+
+
+def _starter(stats, preset) -> str:
+    """The one arm who pitched that is a starter; they never relieve."""
+    return next(name for name in stats if name in preset['starters'])
 
 
 @dataclass
@@ -65,6 +71,14 @@ class Series:
         """The game in progress, or the next one."""
         return len(self.games) + 1
 
+    @property
+    def current_starter(self) -> Optional[str]:
+        """The player's starter in the game in progress, None between games."""
+        if self.current is None:
+            return None
+        return _starter(self.current['state']['player_pitcher_stats'],
+                        self.current['state']['player_pitcher_preset'])
+
     # ---- Its games ----------------------------------------------------------
 
     def is_home(self, game: int) -> bool:
@@ -86,14 +100,13 @@ class Series:
 
     def finish_game(self, manager: GameDayManager):
         """Count a finished game and rest both staffs until the next."""
-        starters = manager.player_pitcher_preset['starters']
         self.games.append({
             'player_score': manager.player_score,
             'opponent_score': manager.opponent_score,
             'innings': len(manager.opponent_inning_scores),
             'walkoff': manager.is_walkoff,
-            'player_starter': next(n for n in manager.player_pitcher_stats
-                                   if n in starters),
+            'player_starter': _starter(manager.player_pitcher_stats,
+                                       manager.player_pitcher_preset),
             'opponent_starter': manager.opponent_pitcher_preset['starter'],
         })
         self.carried = manager.carried_into_next_game()

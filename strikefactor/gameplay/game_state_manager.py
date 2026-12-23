@@ -22,6 +22,7 @@ from .game_states import (
     SummaryState,
     VisualizationState,
 )
+from .series_state import SeriesState
 from .stats_state import StatsState
 
 
@@ -60,6 +61,7 @@ class GameStateManager:
             'gameday_transition': GameDayTransitionState(self.game),
             'gameday_resume': GameDayResumeState(self.game),
             'gameday_history': GameDayHistoryState(self.game),
+            'series': SeriesState(self.game),
             'stats': StatsState(self.game),
         }
         

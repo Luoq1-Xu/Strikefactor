@@ -13,6 +13,8 @@ import pygame
 import pytest
 
 from strikefactor.gameplay import game_states as gs
+from strikefactor.gameplay.series import Series
+from strikefactor.gameplay.series_state import SeriesState
 from strikefactor.gameplay.stats_state import StatsState
 from strikefactor.settings_manager import SettingsManager
 from strikefactor.ui import gameday_theme as gdt
@@ -38,7 +40,7 @@ def _gameday_setup(resume):
 
 def _transition(phase):
     game = _game()
-    game.gameday_manager = SimpleNamespace(is_top_inning=False)
+    game.gameday_manager = SimpleNamespace(is_top_inning=False, series_game=None)
     state = gs.GameDayTransitionState(game)
     state.phase = phase
     return state
@@ -99,6 +101,16 @@ def _list(cls, pages=3, page=1, selected=None):
     return state
 
 
+def _series(picking=False, finished=0, current=None):
+    state = SeriesState(_game())
+    state.picking = picking
+    if finished or not picking:
+        state.series = Series('s', 'nightcaps', 'neutral', 'amateur', '',
+                              games=[{'player_score': 2, 'opponent_score': 1}] * finished,
+                              current=current)
+    return state
+
+
 # Every screen and phase that shows buttons: label -> the buttons it shows.
 SCREENS = {
     'mode_select': lambda: gs.ModeSelectState(_game()).buttons(),
@@ -123,6 +135,10 @@ SCREENS = {
         lambda: _sandbox(('FF', 'SI', 'FC', 'SL', 'CU', 'CH', 'FS')).buttons(),
     'stats_you': lambda: _stats().buttons(),
     'stats_pitcher': lambda: _stats(tab=1).buttons(),
+    'series_pick': lambda: _series(picking=True).buttons(),
+    'series_between_games': lambda: _series(finished=1).buttons(),
+    'series_game_waiting': lambda: _series(current={}).buttons(),
+    'series_over': lambda: _series(finished=3).buttons(),
 }
 
 # Screens whose buttons sit over the field rather than on a menu page. They
@@ -364,8 +380,11 @@ def test_gameday_s_exits_lead_to_the_main_menu_and_its_own_setup():
 
     game = _RecordingGame()
     game.current_pitcher = SimpleNamespace(clear_fatigue_stats=lambda: None)
+    game.gameday_manager = SimpleNamespace(series_game=None)
     _press(_transition_on(game, "FINAL"), 'final_menu')
-    assert game.calls == [('_teardown_active_session',), ('enter_gameday_mode',)]
+    assert game.calls == [('leave_gameday_game',)]
+    _press(gs.GameDayState(game), 'gameday_series')
+    assert game.calls[-1] == ('enter_series',)
 
 
 def _transition_on(game, phase):
