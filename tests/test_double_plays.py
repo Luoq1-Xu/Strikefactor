@@ -10,7 +10,7 @@ import pytest
 from analysis import metrics, theme
 from strikefactor import outcomes
 from strikefactor.data.pitch_database import PitchDataExtractor
-from strikefactor.gameplay import force_play, infield_timing, runner_motion
+from strikefactor.gameplay import force_play, infield_play, infield_timing, runner_motion
 from strikefactor.gameplay import hit_animation as ha
 from strikefactor.gameplay.base_geometry import BASE_FT
 from strikefactor.gameplay.fielding_record import FieldingRecorder
@@ -68,7 +68,9 @@ def _finish(anim, step=16):
 @pytest.mark.parametrize("step", [16, 250])
 @pytest.mark.parametrize("outs", [0, 1])
 def test_turns_record_two_physical_outs_and_the_receiving_bags(monkeypatch, role, sequence, mode, step, outs):
-    anim = _pickup(monkeypatch, role=role, mode=mode, outs=outs)
+    # From third the feed is the long one, so the ball has to get there sooner.
+    anim = _pickup(monkeypatch, role=role, mode=mode, outs=outs,
+                   pickup_s=1.1 if role == "3B" else 1.5)
     assert anim._force_turn
     # Choosing a turn must not announce either out before it happens.
     assert anim.running_result.outs_added == 0
@@ -104,7 +106,7 @@ def test_turns_record_two_physical_outs_and_the_receiving_bags(monkeypatch, role
 @pytest.mark.parametrize("mode", ["auto", "manual"])
 @pytest.mark.parametrize("step", [16, 250])
 def test_batter_beats_the_relay_for_a_fielders_choice(monkeypatch, mode, step):
-    anim = _pickup(monkeypatch, pickup_s=2.1, mode=mode)
+    anim = _pickup(monkeypatch, pickup_s=1.65, mode=mode)
     record = _finish(anim, step)
     result = record.running_result
     assert len(anim._return_legs) == 2
@@ -171,7 +173,7 @@ def test_a_feed_that_the_runner_beats_cannot_record_a_force_out(monkeypatch):
 def test_a_simultaneous_first_base_reception_is_safe(monkeypatch):
     reference = _pickup(monkeypatch)
     feed_s = reference._return_legs[-1].arrival_s
-    first_s = feed_s + 0.45 + 90/reference.defense.throw_fts
+    first_s = feed_s + infield_play.PIVOT_EXCHANGE_S + 90/reference.defense.throw_fts
     anim = _pickup(monkeypatch, first_s=first_s)
     result = _finish(anim, 250).running_result
     assert anim.play_timing.defense_s == pytest.approx(first_s, abs=1e-12)
@@ -283,7 +285,7 @@ def test_third_out_kind_controls_an_earlier_run(kind, expected):
     assert keeper.update_running_play(result, outs=2).runs == expected
 
 
-@pytest.mark.parametrize("pickup_s,outs_added", [(1.5, 2), (2.1, 1)])
+@pytest.mark.parametrize("pickup_s,outs_added", [(1.5, 2), (1.65, 1)])
 def test_finalization_and_gameday_record_outs_once_without_crediting_a_hit(monkeypatch, pickup_s, outs_added):
     anim = _pickup(monkeypatch, pickup_s=pickup_s)
     result = _finish(anim).running_result

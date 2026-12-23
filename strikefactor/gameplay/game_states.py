@@ -1613,8 +1613,11 @@ class GameDayTransitionState(GameState):
 
         # Simulate until 3 outs, checking relief after every batter
         while gameday_mgr.current_outs < 3:
-            outcome, runs_scored = gameday_mgr.simulate_opponent_at_bat()
-            self.opponent_events.append(f"{gameday_mgr.get_current_batter_name()}: {outcome}" +
+            _, runs_scored = gameday_mgr.simulate_opponent_at_bat()
+            play = gameday_mgr.event_log[-1]
+            result = outcomes.play_display_name(play.result, play.double_play,
+                                                play.fielding_sequence)
+            self.opponent_events.append(f"{play.batter_name}: {result}" +
                                        (f" ({runs_scored} run{'s' if runs_scored != 1 else ''})" if runs_scored > 0 else ""))
 
             # On the road they bat last, and can win it in the middle of one.
@@ -2207,7 +2210,8 @@ class GameDayTransitionState(GameState):
             return f"{half}{ev.inning}  ·  {ev.result}".upper()
         runs_str = f"  ({ev.runs_scored}R)" if ev.runs_scored > 0 else ""
         batter = (ev.batter_name or '').upper()
-        return f"{half}{ev.inning}  ·  {batter}  {ev.result}{runs_str}"
+        result = outcomes.play_display_name(ev.result, ev.double_play, ev.fielding_sequence)
+        return f"{half}{ev.inning}  ·  {batter}  {result}{runs_str}"
 
     # ---- Top-level dispatch -------------------------------------
 

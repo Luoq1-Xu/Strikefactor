@@ -169,6 +169,26 @@ class RunningResult:
                        and starts[r.runner_id] > movement.start_base for r in self.retirements)
 
 
+def turned_double_play(bases, fielding_sequence):
+    """A grounder turned at second and first that nobody watched.
+
+    For a half that is simulated: `bases` are the occupied ones, first among
+    them, and the other runners move up one. The times only put the plays in
+    order. A run crosses before the relay reaches first, so it counts unless
+    that is the third out.
+    """
+    force_s, cross_s, relay_s = 2.0, 3.0, 4.0
+    movements = [RunnerMovement("B", 0, None, (), out_s=relay_s)]
+    for base in sorted(bases, reverse=True):
+        movements.append(RunnerMovement("1", 1, None, (), out_s=force_s) if base == 1 else
+                         RunnerMovement(str(base), base, base + 1, ((base + 1, cross_s),)))
+    pivot, first = fielding_sequence[-2:]
+    return RunningResult(outcomes.GROUNDOUT, 0, tuple(movements), retirements=(
+        RunnerRetirement("1", force_s, 2, "force", pivot),
+        RunnerRetirement("B", relay_s, 1, "batter_before_first", first)),
+        fielding_sequence=tuple(fielding_sequence))
+
+
 @dataclass(frozen=True)
 class ThrowLeg:
     origin: tuple

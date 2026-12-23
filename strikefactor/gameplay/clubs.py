@@ -36,10 +36,10 @@ class Club:
 
 
 SOURDOUGHS = Club("sourdoughs", "San Francisco", "SF", "Sourdoughs", "oracle",
-                  ("mcclanahan", "misiorowski", "sale"), 1.1)
+                  ("mcclanahan", "misiorowski", "sale"), 1.0)
 NIGHTCAPS = Club("nightcaps", "New York", "NY", "Nightcaps", "yankee",
-                 ("sale", "degrom", "misiorowski"), 1.2)
+                 ("sale", "degrom", "misiorowski"), 1.1)
 HEADLINERS = Club("headliners", "Los Angeles", "LA", "Headliners", "dodger",
-                  ("yamamoto", "degrom", "sasaki"), 1.3)
+                  ("yamamoto", "degrom", "sasaki"), 1.2)
 
 CLUBS = {c.key: c for c in (SOURDOUGHS, NIGHTCAPS, HEADLINERS)}

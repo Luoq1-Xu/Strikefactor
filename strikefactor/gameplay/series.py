@@ -103,7 +103,9 @@ class Series:
         self.games.append({
             'player_score': manager.player_score,
             'opponent_score': manager.opponent_score,
-            'innings': len(manager.opponent_inning_scores),
+            # The longer line: the home side may not bat in the last inning.
+            'innings': max(len(manager.opponent_inning_scores),
+                           len(manager.player_inning_scores)),
             'walkoff': manager.is_walkoff,
             'player_starter': _starter(manager.player_pitcher_stats,
                                        manager.player_pitcher_preset),

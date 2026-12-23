@@ -110,7 +110,7 @@ class SeriesState(GameState):
                                 self._CLUB_W, self._CLUB_H),
                     style='row',
                     detail=f"{park.PARKS[club.ballpark].name.upper()}   ·   {arms}"
-                           f"   ·   HITS {_against_average(club.hits)}"))
+                           f"   ·   HITS {round((club.hits - 1) * 100):+d}%"))
             return [*rows, *self.ballpark.buttons(), back]
         new_rect, play_rect = gdt.footer_row_right([150, 240])
         if self.series.over:

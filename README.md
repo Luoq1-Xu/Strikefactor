@@ -54,7 +54,7 @@ Face a single inning of continuous at-bats against your selected pitcher, or sta
 ### GameDay Mode
 Full 9-inning baseball simulation featuring:
 - Play at home and bat last, or away and bat first, where the opponent can walk it off
-- Simulated opponent at-bats with a 9-batter lineup, in the same ballpark as yours
+- Simulated opponent at-bats with a 9-batter lineup, in the same ballpark as yours, who ground into double plays about as often as you do
 - Starting pitcher with reliever substitutions based on pitch count, innings pitched, and runs allowed
 - Pitcher fatigue system that increases hit probability from pitch 50 onward
 - Momentum bonuses for consecutive hits (up to +8%)

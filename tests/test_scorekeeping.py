@@ -438,6 +438,45 @@ def test_the_simulated_staff_charges_inherited_runners_to_who_left_them(monkeypa
     assert gm.opponent_score == 3
 
 
+@pytest.mark.parametrize("bases,outs,runs,left", [
+    ((1,), 0, 0, []), ((1,), 1, 0, []), ((1, 2), 0, 0, [3]),
+    # The run from third counts, but nobody bats it in (Rule 9.04(b)(1)) ...
+    ((1, 3), 0, 1, []), ((1, 2, 3), 0, 1, [3]),
+    # ... and not when the relay to first is the third out (Rule 5.08(a)).
+    ((1, 3), 1, 0, None)])
+def test_the_opponent_grounds_into_a_double_play(monkeypatch, bases, outs, runs, left):
+    gm = _gameday()
+    scorer, pitcher = gm.opponent_scorekeeper, gm.current_player_pitcher_name
+    scorer.runners = [Runner(base, pitcher) for base in bases]
+    scorer._rebuild_base_state()
+    gm.current_outs = outs
+    monkeypatch.setattr(gm, "_get_adjusted_probabilities",
+                        lambda extra_hit_boost=0.0: {"GROUNDOUT": 1.0})
+    monkeypatch.setattr(gm, "DOUBLE_PLAY_SHARE", 1.0)
+    assert gm.simulate_opponent_at_bat() == ("GROUNDOUT", runs)
+    assert (gm.current_outs, gm.opponent_score) == (outs + 2, runs)
+    if left is not None:
+        assert [r.base for r in scorer.runners] == left
+    line = gm.player_pitcher_stats[pitcher]
+    assert (line.outs_recorded, line.runs_allowed, line.earned_runs) == (2, runs, runs)
+    event = GameEvent.from_dict(gm.event_log[-1].to_dict())
+    assert (event.double_play, event.running_outs, event.rbi) == (True, 1, 0)
+    assert "DOUBLE PLAY · " in str(event) and event.fielding_sequence in gm.DOUBLE_PLAYS
+
+
+@pytest.mark.parametrize("bases,outs", [((), 0), ((2, 3), 0), ((1,), 2)])
+def test_the_opponent_makes_one_out_where_two_cannot_be_had(monkeypatch, bases, outs):
+    gm = _gameday()
+    gm.opponent_scorekeeper.runners = [Runner(b, gm.current_player_pitcher_name) for b in bases]
+    gm.current_outs = outs
+    monkeypatch.setattr(gm, "_get_adjusted_probabilities",
+                        lambda extra_hit_boost=0.0: {"GROUNDOUT": 1.0})
+    monkeypatch.setattr(gm, "DOUBLE_PLAY_SHARE", 1.0)
+    gm.simulate_opponent_at_bat()
+    assert gm.current_outs == outs + 1
+    assert not gm.event_log[-1].double_play
+
+
 def test_a_session_saved_before_earned_runs_reads_its_runs_as_earned():
     """Every run was charged as earned then, so that is what its line said."""
     old = PitcherStats("sale").to_dict()

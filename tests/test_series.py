@@ -93,16 +93,26 @@ def test_the_result_says_who_started_and_how_it_ended():
         "player_starter": "snell", "opponent_starter": "sale"}]
 
 
+def test_the_innings_count_the_ninth_the_home_club_did_not_need():
+    series = _series()
+    gm = series.new_game("snell")
+    gm.player_score, gm.opponent_score = 2, 5
+    gm.player_inning_scores, gm.opponent_inning_scores = [0] * 9, [0] * 8
+    series.finish_game(gm)
+    assert series.games[0]["innings"] == 9
+
+
 # ---- The club on the other side --------------------------------------------
 
-def test_a_better_club_hits_more():
+def test_the_first_club_hits_like_any_opponent_and_each_one_after_hits_more():
     def hits(club):
         probs = GameDayManager(club=club, player_starter="kershaw")
         probs = probs._get_adjusted_probabilities()
         return sum(probs[h] for h in ("SINGLE", "DOUBLE", "TRIPLE", "HOME RUN"))
 
-    ladder = [hits(club) for club in (None, *clubs.CLUBS)]
+    ladder = [hits(club) for club in clubs.CLUBS]
     assert ladder == sorted(ladder) and len(set(ladder)) == len(ladder)
+    assert ladder[0] == pytest.approx(hits(None))
 
 
 def test_a_scoreboard_shows_the_club_s_own_letters():

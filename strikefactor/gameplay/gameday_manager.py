@@ -16,6 +16,7 @@ from typing import Dict, List, Optional, Tuple
 from strikefactor import outcomes, paths
 from strikefactor.config import ALL_PITCHERS, get_path
 from strikefactor.gameplay import clubs, park, rest
+from strikefactor.gameplay.running_play import turned_double_play
 from strikefactor.helpers import ScoreKeeper
 from strikefactor.utils.io import atomic_write_json
 
@@ -334,6 +335,13 @@ class GameDayManager:
         'TRIPLE': 0.01,
         'HOME RUN': 0.02
     }
+
+    # Of the opponent's groundouts with a man on first and under two outs, the
+    # share turned into two. The player's own are about the same: of his
+    # grounders there that get anyone out, half get two (`infield_play`).
+    DOUBLE_PLAY_SHARE = 0.5
+    DOUBLE_PLAYS = {("SS", "2B", "1B"): 0.45, ("2B", "SS", "1B"): 0.35,
+                    ("3B", "2B", "1B"): 0.20}
 
     # Difficulty modifiers for opponent batting strength
     DIFFICULTY_MODIFIERS = {
@@ -956,7 +964,15 @@ class GameDayManager:
 
         if outcome in _OUT_RESULTS:
             self.current_outs += 1
-            if outcome != _STRIKEOUT:
+            if self._opponent_grounds_into_two(outcome, outs_before):
+                sequence = random.choices(list(self.DOUBLE_PLAYS),
+                                          weights=self.DOUBLE_PLAYS.values())[0]
+                play = scorer.update_running_play(
+                    turned_double_play([r.base for r in scorer.runners], sequence),
+                    outs=outs_before)
+                self.current_outs += play.running_outs
+                pitcher_stats.outs_recorded += play.running_outs
+            elif outcome != _STRIKEOUT:
                 scorer.update_hit_event(outcome, outs=outs_before)
                 play = scorer.last_play
             self._consecutive_hits = 0
@@ -986,6 +1002,9 @@ class GameDayManager:
             outcome, runs_scored,
             rbi=play.rbi if play else 0,
             sacrifice_fly=bool(play and play.sacrifice_fly),
+            running_outs=play.running_outs if play else 0,
+            double_play=bool(play and play.double_play),
+            fielding_sequence=play.fielding_sequence if play else (),
             opponent_batting=True,
         )
         self.event_log.append(event)
@@ -994,6 +1013,11 @@ class GameDayManager:
         self.advance_batter()
 
         return outcome, runs_scored
+
+    def _opponent_grounds_into_two(self, outcome: str, outs: int) -> bool:
+        return (outcome == outcomes.GROUNDOUT and outs < 2
+                and any(r.base == 1 for r in self.opponent_scorekeeper.runners)
+                and random.random() < self.DOUBLE_PLAY_SHARE)
 
     def record_player_at_bat(self, outcome: str, runs_scored: int = 0,
                              play=None, charges=None):
