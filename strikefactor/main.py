@@ -84,29 +84,55 @@ class AssetManager:
         """
         return sorted(f for f in os.listdir(ball_dir) if f.lower().endswith('.png'))
 
+    # The part of each 64x66 spin frame the ball fills, edge to edge.
+    BALL_FRAME_RECT = pygame.Rect(6, 9, 47, 47)
+    # The frames show a ball in shade: 118 of 255 on average, against 193-231
+    # for the ball in sunlit video of real pitches. Below 1 lifts the shadows
+    # more than the highlights, so the seams still show. 1.0 is the frames as
+    # they are.
+    BALL_GAMMA = 0.42
+
+    @classmethod
+    def _prepare_ball_frame(cls, image):
+        """One spin frame cropped to the ball, lit, and ready to scale.
+
+        Premultiplied, because scaling averages the ball's edge with the empty
+        pixels around it and would otherwise ring it with a dark line.
+        """
+        ball = image.subsurface(cls.BALL_FRAME_RECT).copy()
+        rgb = pygame.surfarray.pixels3d(ball)
+        rgb[:] = 255 * (rgb / 255) ** cls.BALL_GAMMA
+        del rgb     # it locks the surface
+        return ball.premul_alpha()
+
     def _load_ball_sprites(self) -> list:
         """Load ball animation sprites."""
         ball_dir = get_path('assets/images/ball')
-        return [pygame.image.load(os.path.join(ball_dir, filename)).convert_alpha()
+        return [self._prepare_ball_frame(
+                    pygame.image.load(os.path.join(ball_dir, filename)).convert_alpha())
                 for filename in self.ball_frame_files(ball_dir)]
-        
+
     def create_ball_renderer(self):
-        """Create a ball rendering function."""
+        """Create a ball rendering function.
+
+        It draws the ball as wide as the pitch camera sees it, about 6 px at
+        release and 18 px at the plate, centred on the spot it is given.
+        """
         counter = 0
 
         def render_ball(screen, ball_pos):
             nonlocal counter
             # ball_pos[2] is world-y (feet from plate)
-            world_y = ball_pos[2]
-            proj_radius = DEFAULT_CAMERA.project_radius(world_y)
-            size = max(3, min(11, proj_radius))
-            ratio = size / 54
-
-            image = pygame.transform.scale(self.ball_list[counter], (int(ratio * 64), int(ratio * 66)))
-            screen.blit(image, (ball_pos[0] - (29.22 * ratio), ball_pos[1] - (32.62 * ratio)))
+            x, y, world_y = ball_pos
+            width = max(1, round(2 * DEFAULT_CAMERA.project_radius(world_y)))
+            image = pygame.transform.smoothscale(self.ball_list[counter], (width, width))
+            screen.blit(image, (round(x - width / 2), round(y - width / 2)),
+                        special_flags=pygame.BLEND_PREMULTIPLIED)
             counter = (counter + 1) % len(self.ball_list)
 
         return render_ball
+
+
 class PitcherManager:
     """Manages pitcher instances and AI."""
     
