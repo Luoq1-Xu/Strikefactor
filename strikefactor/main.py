@@ -86,11 +86,14 @@ class AssetManager:
 
     # The part of each 64x66 spin frame the ball fills, edge to edge.
     BALL_FRAME_RECT = pygame.Rect(6, 9, 47, 47)
-    # The frames show a ball in shade: 118 of 255 on average, against 193-231
-    # for the ball in sunlit video of real pitches. Below 1 lifts the shadows
-    # more than the highlights, so the seams still show. 1.0 is the frames as
-    # they are.
-    BALL_GAMMA = 0.42
+    # Lift the shaded leather from ~118 to ~195 out of 255 so the small
+    # release stays visible without losing the highlight or the seams.
+    BALL_GAMMA = 0.30
+    # The 110–120 px pitcher sprites are smaller than the camera projects.
+    # Stretch depth for the diameter alone to match the hand (~5 px, about
+    # 4.5% of a standing pitcher) while keeping the plate size unchanged.
+    BALL_DEPTH_SCALE = 1.5
+    BALL_SUPERSAMPLE = 8
 
     @classmethod
     def _prepare_ball_frame(cls, image):
@@ -113,21 +116,26 @@ class AssetManager:
                 for filename in self.ball_frame_files(ball_dir)]
 
     def create_ball_renderer(self):
-        """Create a ball rendering function.
-
-        It draws the ball as wide as the pitch camera sees it, about 6 px at
-        release and 18 px at the plate, centred on the spot it is given.
-        """
+        """Draw a spinning pitch at its projected centre, growing from ~5 to ~18 px."""
         counter = 0
+        scale = self.BALL_SUPERSAMPLE
 
         def render_ball(screen, ball_pos):
             nonlocal counter
-            # ball_pos[2] is world-y (feet from plate)
             x, y, world_y = ball_pos
-            width = max(1, round(2 * DEFAULT_CAMERA.project_radius(world_y)))
-            image = pygame.transform.smoothscale(self.ball_list[counter], (width, width))
-            screen.blit(image, (round(x - width / 2), round(y - width / 2)),
-                        special_flags=pygame.BLEND_PREMULTIPLIED)
+            diameter = 2 * DEFAULT_CAMERA.project_radius(world_y * self.BALL_DEPTH_SCALE)
+
+            # A whole-pixel step at release changes the area by ~44%. Resolve
+            # both size and position on a finer grid, then filter just this patch.
+            width = max(1, round(diameter * scale))
+            left, dx = divmod(round(x * scale - width / 2), scale)
+            top, dy = divmod(round(y * scale - width / 2), scale)
+            side = width // scale + 2  # room for a partial pixel at either edge
+            patch = pygame.Surface((side * scale, side * scale), pygame.SRCALPHA)
+            target = patch.subsurface((dx, dy, width, width))
+            pygame.transform.smoothscale(self.ball_list[counter], (width, width), target)
+            image = pygame.transform.smoothscale(patch, (side, side))
+            screen.blit(image, (left, top), special_flags=pygame.BLEND_PREMULTIPLIED)
             counter = (counter + 1) % len(self.ball_list)
 
         return render_ball

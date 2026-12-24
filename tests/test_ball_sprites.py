@@ -1,13 +1,10 @@
-"""The pitched ball: its spin plays in order, and it is drawn at its real size.
+"""The pitched ball spins in order and grows smoothly from hand to plate.
 
 `os.listdir` returns names in an arbitrary order — hash order on APFS — and
 the loader used it as-is, so the 160-frame spin played scrambled.
-
-The renderer used to take the ball's projected *radius* for its width, so the
-ball was drawn at under half its size: 2-3 px at release and 8 px at the plate,
-where the ring and the strike call both have it 22 px across.
 """
 
+import math
 import os
 
 import numpy as np
@@ -26,14 +23,16 @@ def assets():
     return AssetManager()
 
 
-def _drawn_ball(assets, world_y, at=(300.0, 200.0)):
-    """Bounding rect and mean brightness of the ball drawn at ``world_y`` ft."""
-    screen = pygame.Surface((600, 400))
+def _drawn_ball(assets, world_y, at=(16.0, 16.0)):
+    screen = pygame.Surface((32, 32), pygame.SRCALPHA)
     assets.create_ball_renderer()(screen, [*at, world_y])
-    light = pygame.surfarray.array3d(screen).mean(axis=2)
-    xs, ys = np.nonzero(light > 20)
-    rect = pygame.Rect(xs.min(), ys.min(), np.ptp(xs) + 1, np.ptp(ys) + 1)
-    return rect, light[light > 20].mean()
+    return screen
+
+
+def _diameter(ball):
+    """Count fractional coverage at the antialiased edge of the disc."""
+    area = pygame.surfarray.array_alpha(ball).sum() / 255
+    return 2 * math.sqrt(area / math.pi)
 
 
 def test_ball_frames_load_in_numeric_order_and_only_images(tmp_path):
@@ -61,22 +60,34 @@ def test_the_crop_is_exactly_the_ball():
             xs.min(), ys.min(), np.ptp(xs) + 1, np.ptp(ys) + 1), name
 
 
-@pytest.mark.parametrize("world_y", [55, 40, 25, 10, 0.2])
-def test_the_ball_is_drawn_as_wide_as_the_camera_sees_it(assets, world_y):
-    rect, _ = _drawn_ball(assets, world_y)
-    width = 2 * DEFAULT_CAMERA.project_radius(world_y)
-    assert rect.width == pytest.approx(width, abs=1.0)
-    assert rect.height == pytest.approx(width, abs=1.0)
-    assert rect.x + rect.width / 2 == pytest.approx(300, abs=1.0)
-    assert rect.y + rect.height / 2 == pytest.approx(200, abs=1.0)
+@pytest.mark.parametrize("world_y, diameter", [
+    (54, 4.9), (40, 6.0), (27, 7.7), (10, 12.1), (0, 2 * DEFAULT_CAMERA.project_radius(0)),
+])
+def test_the_ball_matches_the_pitcher_at_release_and_the_aim_ring_at_the_plate(assets, world_y, diameter):
+    assert _diameter(_drawn_ball(assets, world_y)) == pytest.approx(diameter, abs=0.4)
 
 
-def test_the_ball_never_shrinks_on_its_way_in(assets):
-    widths = [_drawn_ball(assets, y)[0].width for y in range(55, -1, -1)]
+@pytest.mark.parametrize("world_y", [54, 27, 0.2])
+def test_the_ball_stays_round_and_centred_between_pixels(assets, world_y):
+    at = (15.25, 16.7)
+    alpha = pygame.surfarray.array_alpha(_drawn_ball(assets, world_y, at)) / 255
+    x, y = alpha.sum(axis=1), alpha.sum(axis=0)
+    assert x.max() == pytest.approx(y.max(), abs=0.2)
+    for coverage, centre in zip((x, y), at):
+        pixels = np.arange(len(coverage)) + 0.5
+        assert np.average(pixels, weights=coverage) == pytest.approx(centre, abs=0.2)
+
+
+def test_the_ball_grows_without_whole_pixel_jumps_out_of_the_hand(assets):
+    widths = [_diameter(_drawn_ball(assets, y)) for y in range(55, -1, -1)]
     assert widths == sorted(widths)
+    # About two feet per frame at 60 fps, over the first 16 feet of flight.
+    assert max(np.diff(widths[:17:2])) < 0.4
 
 
 def test_the_ball_is_bright(assets):
-    """The frames are a ball in shade; drawn as they are, it is dark gray."""
+    """Measure the visible leather, excluding the mostly transparent fringe."""
     for world_y in (55, 25, 0.2):
-        assert _drawn_ball(assets, world_y)[1] > 150
+        ball = _drawn_ball(assets, world_y)
+        core = pygame.surfarray.array_alpha(ball) > 127
+        assert pygame.surfarray.array3d(ball)[core].mean() > 160
